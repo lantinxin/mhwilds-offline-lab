@@ -2,9 +2,11 @@
 # 必须以管理员身份运行
 $ErrorActionPreference = "Stop"
 
-$hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
-$marker    = "# === MHWilds offline stub begin ==="
-$markerEnd = "# === MHWilds offline stub end ==="
+. (Join-Path $PSScriptRoot "hosts_common.ps1")
+
+$hostsPath = Get-MhwHostsPath
+$marker    = $script:MHW_MARKER
+$markerEnd = $script:MHW_MARKER_END
 $backup    = Join-Path $PSScriptRoot "hosts.bak_offline"
 
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()

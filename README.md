@@ -174,23 +174,38 @@ hosts 只能把**域名映射到 IP，改不了端口**，客户端请求的是 
 所以桩必须占 443。地址集中在 `_b/stub/bind.conf` 一行里配置：
 
 ```
-127.0.0.1 443
+0.0.0.0 443
 ```
 
 `install_hosts.ps1`、`start.ps1`、`status.ps1`、`switch_mode.ps1`、`selftest.py`
 都读这一个文件，保证 hosts 写的 IP 和桩实际绑定的 IP 永远一致。
 
-**如果 `127.0.0.1:443` 被别的程序占了**（常见：`steamcommunity_302`、加速器、
+> **注意监听地址与 hosts 目标地址不是一回事**：`0.0.0.0` 是**监听**地址
+> （桩监听全部本地地址），但 hosts 里不能写 `0.0.0.0` —— 那不是合法的目标 IP。
+> `install_hosts.ps1` 会自动把 `0.0.0.0` 换算成 `127.0.0.1` 再写 hosts
+> （见 `_b/tools/hosts_common.ps1` 的 `ConvertTo-MhwHostsTarget`）。
+
+**默认绑 `0.0.0.0` 而不是 `127.0.0.1`**：游戏实际连的是 `127.1.33.7` 这类
+非标准回环地址，只绑 `127.0.0.1` 收不到游戏流量（见下方「实现细节 ⓪」）。
+
+**如果 443 端口被别的程序占了**（常见：`steamcommunity_302`、加速器、
 本地代理），有两种处理：
 
 | 做法 | 操作 | 适用 |
 |---|---|---|
-| 让出端口 | 退出占用程序，保持 `127.0.0.1 443` | 推荐，最干净 |
-| 换回环地址 | `bind.conf` 改成 `127.0.0.2 443`，重跑 [1] 一键安装 | 占用程序不方便停 |
+| 让出端口 | 退出占用程序，保持 `0.0.0.0 443` | 推荐，最干净 |
+| 换具体回环地址 | `bind.conf` 改成 `127.0.0.2 443`，重跑 [1] 一键安装 | 占用程序不方便停 |
 
 第二种可行是因为 Windows 整个 `127.0.0.0/8` 都是回环地址：桩绑
 `127.0.0.2:443`，与绑在 `127.0.0.1:443` 的程序各占各的，互不冲突。
 **改完必须重跑一次 `install_hosts.ps1`**，否则 hosts 还指向旧 IP。
+
+> 如果只想覆盖 `127.0.0.1` 一个地址（确认没有加速器改道），
+> 把 `bind.conf` 改成 `127.0.0.1 443` 更安全。
+
+**域名清单**也不再散落在各脚本里，统一在 `_b/stub/hosts_domains.txt`（15 条），
+由 `Get-MhwHostsDomains` 读取。`install_hosts.ps1`、`hosts_guard.ps1`、
+`status.ps1` 共用，避免三处走样。
 
 查看当前谁占着 443：
 
@@ -223,6 +238,9 @@ python _b\selftest.py
 默认连 `bind.conf` 里的地址；也可显式指定 `--host 127.0.0.2 --port 443`。
 期望 4/4 域名 `CN` 匹配、证书链校验通过、msgpack 往返正常。
 
+> 只测 4 个代表域名（hjm / mtm / playfab / obt-api），不是全部 15 个。
+> 从菜单 [2] 启动时 `start.ps1` 会自动带上 `--host`，无需手动指定。
+
 ---
 
 ## 目录
@@ -232,9 +250,11 @@ _b/
 ├─ certs/make_certs.py      CA + 逐域名证书（增量签发，不重建 CA）
 ├─ stub/stub_server.py      TLS 桩：HTTP 路由 / WebSocket / 录制
 ├─ stub/bind.conf           绑定地址（IP PORT），所有脚本共用
+├─ stub/hosts_domains.txt   hosts 重定向域名清单（唯一来源）
 ├─ stub/ws_frame.py         最小 WS 帧解析（分片 / 掩码 / deflate）
 ├─ stub/routes.json         脱敏后的回放表
 ├─ tools/install_hosts.ps1  hosts 重定向（带备份）
+├─ tools/hosts_common.ps1   hosts 目标 IP 换算 + 域名清单读取（共享）
 ├─ tools/hosts_guard.ps1    hosts 守护
 ├─ tools/install_ca.ps1     根证书安装
 ├─ tools/switch_mode.ps1    在线 / 离线模式切换（带进程保护）

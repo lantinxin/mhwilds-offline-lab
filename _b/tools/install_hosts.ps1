@@ -1,47 +1,41 @@
 ﻿# 把 API 域名重定向到本地桩，并备份原始 hosts
 # 必须以管理员身份运行
 #
-# 重定向目标 IP 来自 _b\stub\bind.conf（与 start.ps1 绑定的地址一致）：
-#   hosts 只能改「域名 -> IP」，改不了端口，所以桩必须占 443。
-#   默认 127.0.0.1；若 127.0.0.1:443 被其它本地工具占用（如
-#   steamcommunity_302、加速器、本地代理），可把 bind.conf 改成
-#   127.0.0.2 443 —— Windows 整个 127.0.0.0/8 都是回环，桩绑
-#   127.0.0.2:443 就能与占用 127.0.0.1:443 的程序共存。
+# ---- 关于「监听地址」和「hosts 目标地址」的区别（重要）----
+#   bind.conf 里写的是桩的**监听地址**，可以是 0.0.0.0（监听全部本地地址）。
+#   但 hosts 里写的必须是**具体 IP**，0.0.0.0 在 hosts 中不是合法目标，
+#   写进去域名会解析失败。
+#   所以这里统一用 Get-MhwHostsTargetIP 换算：0.0.0.0 -> 127.0.0.1。
+#   早期版本直接把 bind.conf 首字段透传，bind.conf 改成 0.0.0.0 之后
+#   会往 hosts 写 "0.0.0.0 <域名>" 并把正确的 127.0.0.1 条目当冲突注释掉。
+#
+# ---- 域名清单 ----
+#   来自 _b\stub\hosts_domains.txt（唯一来源），不再在脚本里另写数组。
 $ErrorActionPreference = "Stop"
 
-$hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
-$marker    = "# === MHWilds offline stub begin ==="
-$markerEnd = "# === MHWilds offline stub end ==="
+. (Join-Path $PSScriptRoot "hosts_common.ps1")
+
+$CoreDir   = Split-Path $PSScriptRoot -Parent
+$hostsPath = Get-MhwHostsPath
+$marker    = $script:MHW_MARKER
+$markerEnd = $script:MHW_MARKER_END
 $backup    = Join-Path $PSScriptRoot "hosts.bak_offline"
 
-# 读 _b\stub\bind.conf 的第一行 "IP PORT"，取 IP
-$stubIP = "127.0.0.1"
-$bindConf = Join-Path (Split-Path $PSScriptRoot -Parent) "stub\bind.conf"
-if (Test-Path $bindConf) {
-    foreach ($line in (Get-Content $bindConf -Encoding UTF8)) {
-        $t = $line.Trim()
-        if (-not $t -or $t.StartsWith("#")) { continue }
-        $parts = $t -split '\s+'
-        if ($parts.Count -ge 1 -and $parts[0]) { $stubIP = $parts[0] }
-        break
-    }
+# ---- 算出 hosts 该写的 IP 与要写的域名 ----
+$bindInfo = Get-MhwBindConf $CoreDir
+$stubIP   = ConvertTo-MhwHostsTarget $bindInfo.Host
+$domains  = Get-MhwHostsDomains $CoreDir
+
+if ($domains.Count -eq 0) {
+    Write-Host ("找不到域名清单：_b\stub\hosts_domains.txt") -ForegroundColor Red
+    exit 1
 }
 
-$domains = @(
-    "hjm.rebe.capcom.com",
-    "mtm.rebe.capcom.com",
-    "mtms.rebe.capcom.com",
-    "mmr.rebe.capcom.com",
-    "nkm.rebe.capcom.com",
-    "wlt.rebe.capcom.com",
-    "40912.playfabapi.com",
-    "obt-api.wilds.monsterhunter.com",
-    "api.obt.wilds.monsterhunter.com",
-    "notify.obt.wilds.monsterhunter.com",
-    "cdn.obt.wilds.monsterhunter.com",
-    "selector.gs.capcom.com",
-    "obt-ascendance-hunter-profile.s3.ap-northeast-1.amazonaws.com"
-)
+Write-Host ("监听地址 : " + $bindInfo.Host + ":" + $bindInfo.Port) -ForegroundColor DarkGray
+if ($bindInfo.Host -ne $stubIP) {
+    Write-Host ("  -> hosts 目标地址换算为 " + $stubIP + "（0.0.0.0 不能直接写进 hosts）") -ForegroundColor DarkGray
+}
+Write-Host ("域名清单 : " + $domains.Count + " 条（_b\stub\hosts_domains.txt）") -ForegroundColor DarkGray
 
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 $pr = New-Object Security.Principal.WindowsPrincipal($id)
@@ -55,7 +49,7 @@ if (-not (Test-Path $backup)) {
     Write-Host ("已备份原始 hosts -> " + $backup)
 }
 
-$lines = Get-Content $hostsPath
+$lines = @(Get-Content $hostsPath)
 
 # ---- 先移除旧标记块 ----
 if ($lines -match [regex]::Escape($marker)) {
@@ -74,6 +68,7 @@ if ($lines -match [regex]::Escape($marker)) {
 # Windows 解析 hosts 时【靠前的条目优先】。加速器（UUU/迅游）会用 "#UHE_" 之类
 # 的标记把同名域名指到公网 IP 并写在我们前面，导致我们的重定向失效。
 # 这里把所有指向别处的同名条目注释掉（保留原行，前面加 #，便于人工还原）。
+# 注意：指向 $stubIP 的条目不算冲突，会被上面的标记块清理掉。
 $conflictPattern = '^\s*(?<ip>[0-9a-fA-F\.:]+)\s+(?<names>[^#\r\n]+)'
 $cleaned = @()
 $conflicts = @()

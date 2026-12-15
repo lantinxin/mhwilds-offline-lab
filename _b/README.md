@@ -1,5 +1,16 @@
 # B 阶段：本地 TLS 服务桩（离线服务复现）
 
+> ⚠️ **本文档大部分内容停留在早期阶段，多处已过时**。
+> 当前实际状态请看项目根的 `README.md` 与 `交接文档-第三阶段.md`。
+>
+> 已知过时项（逐条对应下文）：
+> - 第 1 节：证书实际是 **13 张域名证书 + 1 张 `_default`**，不是 4 张
+> - 第 2.2 节：hosts 域名是 **15 个**，且示例域名应为 `api.obt.wilds.monsterhunter.com`
+> - 第 5 节：`routes.json` **不是可靠的热重载**，改完建议重启桩
+> - 第 6 节：HTTP/2 **已支持**（ALPN h2），不再是待办
+> - 第 6 节：「证书 pinning」结论**已被推翻**，真实原因是证书 SAN 缺 IP
+> - 第 8 节：CA SHA1 应为 `4B67A474A051BC4967AF941F08AA8D15852AE2F7`
+
 目标：在不连官方服务器的前提下，让客户端拿到"看起来正常"的 msgpack 响应，
 从而越过登录 / 会话 / 任务可用性等判定。与 A 阶段的区别：A 改内存，B 改网络。
 
@@ -152,7 +163,7 @@ capture/<host>/0007_POST_Client_LoginWithCustomID.resp.meta.json
 }
 ```
 
-`routes.json` 是**热重载**的，改完保存即生效，不用重启服务。
+`routes.json` 是热重载的，但**实测不可靠**，改完建议重启桩（见 `交接文档-第三阶段.md` 第九节）。
 
 `body` 三种写法：
 
@@ -170,7 +181,7 @@ capture/<host>/0007_POST_Client_LoginWithCustomID.resp.meta.json
 |---|---|---|
 | **客户端强制 HTTP/2** | 日志出现 `HTTP/2 preface ... 505` | 需要 h2 桩（`h2` 库已装，扩展 `stub_server.py` 的 ALPN 与帧处理） |
 | **客户端用 HTTP/3/QUIC** | 完全没有 TCP 连接 | hosts 对 UDP 无效，需要 UDP 桩或防火墙拦截后降级 |
-| **证书 pinning** | TLS 握手失败、日志有 `certificate verify failed` | 需在客户端侧绕过：REFramework hook 校验函数，或 patch 证书校验返回值 |
+| ~~**证书 pinning**~~ | **该结论已被推翻**，真实原因是 `_default` 证书 SAN 缺 `127.1.33.7`。详见 `交接文档-第三阶段.md` 第二节 | 补 IP SAN 即可，无需 hook |
 | **硬编码 IP / DoH** | hosts 生效但无连接 | 需要防火墙把目标 IP 重定向（netsh interface portproxy 或 WinDivert） |
 | **客户端不认系统 CA** | 握手失败但 hosts 正确 | 同上，pinng/内置 bundle |
 

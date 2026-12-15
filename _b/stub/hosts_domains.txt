@@ -1,0 +1,29 @@
+# hosts 重定向域名清单 —— 唯一来源
+#
+# install_hosts.ps1 / hosts_guard.ps1 / status.ps1 全部读这一个文件，
+# 不要再在脚本里另写一份域名数组，否则三处必然走样。
+#
+# 格式：一行一个域名，# 开头为注释，空行忽略。
+# 这些域名必须与 make_certs.py 的 DOMAINS 保持一致（否则证书 SAN 不覆盖）。
+
+# ---- Capcom 后端（13 个，与 make_certs.py 的 DOMAINS 一一对应）----
+hjm.rebe.capcom.com
+mtm.rebe.capcom.com
+mtms.rebe.capcom.com
+mmr.rebe.capcom.com
+nkm.rebe.capcom.com
+wlt.rebe.capcom.com
+40912.playfabapi.com
+obt-api.wilds.monsterhunter.com
+api.obt.wilds.monsterhunter.com
+notify.obt.wilds.monsterhunter.com
+cdn.obt.wilds.monsterhunter.com
+selector.gs.capcom.com
+obt-ascendance-hunter-profile.s3.ap-northeast-1.amazonaws.com
+
+# ---- 正式版域名（非 OBT）----
+# 游戏里同时存在正式版域名。它们指向本地是为了避免客户端绕开桩去连公网，
+# 证书由 _default 兜底（SAN 不含这两个域名，访问会校验失败——这是预期的，
+# 正式版接口本来就没有录制数据）。
+api.wilds.monsterhunter.com
+notify.wilds.monsterhunter.com
