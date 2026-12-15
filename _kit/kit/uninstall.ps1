@@ -40,9 +40,36 @@ if (Test-HostsConfigured) {
 Write-Info ""
 Write-Info "[3/4] 卸载根证书"
 if (Test-CaInstalled) {
+    $stores = Get-CaStores
+    Write-Info ("检测到 CA 存在于: " + ($stores -join ", "))
     $ca = Join-Path $P.Tools "uninstall_ca.ps1"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $ca
-    if (Test-CaInstalled) { Write-Warn2 "仍存在，请手动在 certmgr 里删除" } else { Write-Ok "已移除" }
+
+    # 清理 LocalMachine\Root 需要管理员权限，必须提权执行，
+    # 否则会「删了 CurrentUser 但 LocalMachine 还在」，表现为卸载后仍报残留。
+    if (Test-Admin) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $ca
+    } else {
+        Write-Warn2 "需要管理员权限清理 LocalMachine\Root，稍后弹 UAC，请点「是」"
+        Start-Sleep -Milliseconds 600
+        try {
+            Start-Process powershell -Verb RunAs -Wait -ErrorAction Stop `
+                -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$ca`""
+        } catch {
+            Write-Err2 ("UAC 被拒绝或失败：" + $_.Exception.Message)
+        }
+    }
+
+    Start-Sleep -Milliseconds 500
+    if (Test-CaInstalled) {
+        $left = Get-CaStores
+        Write-Warn2 ("仍存在于: " + ($left -join ", "))
+        Write-Info "可手动执行（管理员 PowerShell）："
+        Write-Info '    certutil -delstore -user Root "MHWilds Beta Offline Root CA"'
+        Write-Info '    certutil -delstore -machine Root "MHWilds Beta Offline Root CA"'
+        Write-Info "或在 certmgr.msc（当前用户）/ certlm.msc（本机）里删除。"
+    } else {
+        Write-Ok "已移除（两个存储均已清理）"
+    }
 } else { Write-Info "本来就没装" }
 
 # ---- 4. Steam 伪装 ----

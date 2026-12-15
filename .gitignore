@@ -7,10 +7,18 @@ _b/certs/ca/
 _b/capture/
 _b/logs/
 
-# ---- Steam 模拟层二进制（版权风险）----
+# ---- Steam 模拟层二进制（版权风险，不随仓库分发）----
 _b/steam_emu/payload/
-_b/steam_emu/steamclient_mode/
 _b/steam_emu/*.7z
+
+# steamclient_mode：**保留目录结构、说明和模板**，只忽略二进制与本机配置。
+# 这样下载包里能看到该目录、知道要放什么文件，而不是一片空白。
+_b/steam_emu/steamclient_mode/*.dll
+_b/steam_emu/steamclient_mode/*.exe
+_b/steam_emu/steamclient_mode/extra_dlls/
+_b/steam_emu/steamclient_mode/userdata/
+# 生成的 ini 含本机绝对路径，不进仓库；模板进
+_b/steam_emu/steamclient_mode/ColdClientLoader.ini
 
 # ---- 备份 ----
 *.bak

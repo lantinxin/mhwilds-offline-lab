@@ -1,12 +1,7 @@
-﻿param([string]$GameDir)
+﻿param([string]$GameDir, [switch]$InitOnly)
 
 . (Join-Path $PSScriptRoot "common.ps1")
 $P = Get-KitPaths
-
-Write-Head "Steam 伪装（Steam 模拟层）"
-
-$game = Get-GameDir -Override $GameDir -Interactive
-if (-not $game) { Write-Err2 "找不到游戏目录"; return }
 
 # --- 两种模式 ---------------------------------------------------------------
 # steamclient 模式（推荐，本项目实测走通的路径）：
@@ -18,14 +13,76 @@ $scDir    = Join-Path $P.Steam "steamclient_mode"
 $scLoader = Join-Path $scDir "steamclient_loader_x64.exe"
 $scDll64  = Join-Path $scDir "steamclient64.dll"
 $scIni    = Join-Path $scDir "ColdClientLoader.ini"
+$scTpl    = Join-Path $scDir "ColdClientLoader.ini.template"
+
+# 生成 ColdClientLoader.ini（用模板 + 当前游戏路径）
+# 返回 $true 表示 ini 已就绪
+function Initialize-ColdClientIni([string]$gameDir) {
+    if (-not (Test-Path $scTpl)) {
+        # 没有模板时退化为内置内容，保证新机器也能生成
+        $tplText = @"
+[SteamClient]
+Exe=__GAME_EXE__
+ExeRunDir=__GAME_DIR__
+ExeCommandLine=
+AppId=3065170
+SteamClientDll=steamclient.dll
+SteamClient64Dll=steamclient64.dll
+
+[Injection]
+ForceInjectSteamClient=0
+ForceInjectGameOverlayRenderer=0
+DllsToInjectFolder=
+IgnoreInjectionError=1
+IgnoreLoaderArchDifference=0
+
+[Persistence]
+Mode=0
+
+[Debug]
+ResumeByDebugger=0
+"@
+    } else {
+        $tplText = Get-Content $scTpl -Raw
+    }
+
+    $exe  = Join-Path $gameDir "MonsterHunterWilds.exe"
+    $text = $tplText -replace '__GAME_EXE__', $exe -replace '__GAME_DIR__', $gameDir
+    # loader 对 ANSI/ASCII 最稳，路径里中文用默认编码也能被读
+    Set-Content -Path $scIni -Value $text -Encoding Default
+    return (Test-Path $scIni)
+}
+
+if ($InitOnly) {
+    Write-Head "生成 steamclient 配置"
+    $game = Get-GameDir -Override $GameDir -Interactive
+    if (-not $game) { Write-Err2 "找不到游戏目录"; return }
+    if (Initialize-ColdClientIni $game) {
+        Write-Ok ("已生成 " + $scIni)
+        Write-Info ("  Exe = " + (Join-Path $game "MonsterHunterWilds.exe"))
+        Write-Info ("  Dir = " + $game)
+    } else {
+        Write-Err2 "生成失败"
+    }
+    return
+}
+
+Write-Head "Steam 伪装（Steam 模拟层）"
+
+$game = Get-GameDir -Override $GameDir -Interactive
+if (-not $game) { Write-Err2 "找不到游戏目录"; return }
 
 $payload  = Join-Path $P.Steam "payload\steam_api64.dll"
 $manifest = Join-Path $P.Steam "install_manifest.json"
 $gameDll  = Join-Path $game "steam_api64.dll"
 $origBak  = Join-Path $game "steam_api64.dll.orig"
 
-# steamclient 模式是否就绪（三个必需文件都在）
-$scReady = (Test-Path $scLoader) -and (Test-Path $scDll64) -and (Test-Path $scIni)
+# steamclient 模式就绪判断：loader + dll 必须有，ini 可以现生成
+$scHasBinaries = (Test-Path $scLoader) -and (Test-Path $scDll64)
+if ($scHasBinaries -and -not (Test-Path $scIni)) {
+    [void](Initialize-ColdClientIni $game)
+}
+$scReady = $scHasBinaries -and (Test-Path $scIni)
 
 # regular 模式是否已安装（manifest 存在 = 替换过 DLL）
 $regInstalled = Test-Path $manifest
@@ -47,25 +104,39 @@ if ($regInstalled) {
 
 if (-not $scReady) {
     Write-Warn2 ""
-    Write-Warn2 "steamclient 模式缺少文件，需要自行准备（本项目不分发这些二进制）："
+    Write-Warn2 "steamclient 模式缺少文件（本项目不分发这些二进制，需自行放入）："
     Write-Info  ("    " + $scDir + "\")
     Write-Info  "      steamclient.dll"
     Write-Info  "      steamclient64.dll"
-    Write-Info  "      ColdClientLoader.ini"
     Write-Info  "      steamclient_loader_x32.exe / steamclient_loader_x64.exe"
     Write-Info  "      GameOverlayRenderer.dll / GameOverlayRenderer64.dll（建议一并放入）"
+    Write-Info  "      extra_dlls\steamclient_extra_x32.dll / steamclient_extra_x64.dll"
     Write-Info  ""
     Write-Info  "  来源（gse_fork 的 experimental steamclient 构建）："
     Write-Info  "    https://github.com/alex47exe/gse_fork/releases"
-    Write-Info  "  解压后把上面这些文件放进 steamclient_mode\ 目录即可。"
-    Write-Info  "  详见该目录下的 README.experimental_steamclient.md。"
+    Write-Info  ""
+    Write-Info  "  ==== 复制命令（把 GSE_SRC 改成你解压出来的路径，直接粘贴运行）===="
+    Write-Host  ('    $GSE_SRC = "C:\path\to\release\experimental\steamclient"') -ForegroundColor Cyan
+    Write-Host  ('    $DST     = "' + $scDir + '"') -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\steamclient_loader_x64.exe"  $DST -Force' -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\steamclient_loader_x32.exe"  $DST -Force' -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\steamclient.dll"             $DST -Force' -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\steamclient64.dll"           $DST -Force' -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\GameOverlayRenderer.dll"     $DST -Force' -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\GameOverlayRenderer64.dll"   $DST -Force' -ForegroundColor Cyan
+    Write-Host   '    New-Item -ItemType Directory -Force -Path "$DST\extra_dlls" | Out-Null' -ForegroundColor Cyan
+    Write-Host   '    Copy-Item "$GSE_SRC\extra_dlls\*.dll"            "$DST\extra_dlls" -Force' -ForegroundColor Cyan
+    Write-Info  ""
+    Write-Info  "  复制完回到本菜单选 [1] 复查，会自动生成 ColdClientLoader.ini。"
+    Write-Info  "  详见该目录下的 PUT_FILES_HERE.md 与 README.experimental_steamclient.md。"
 }
 
 Write-Info ""
-Write-Info "  [1] 检查 / 说明 steamclient 模式（推荐）"
+Write-Info "  [1] 检查 / 生成配置 steamclient 模式（推荐）"
 Write-Info "  [2] 用 steamclient 模式启动游戏"
 Write-Info "  [3] 卸载 regular 模式（恢复原版 steam_api64.dll）"
 Write-Info "  [4] 安装 regular 模式（备选，MHWilds 会崩，仅供其它游戏参考）"
+Write-Info "  [5] 重新生成 ColdClientLoader.ini（游戏目录变了用这个）"
 Write-Info "  [0] 返回"
 Write-Info ""
 $sel = Read-Host "  请选择"
@@ -73,9 +144,17 @@ $sel = Read-Host "  请选择"
 switch ($sel) {
     "1" {
         Write-Head "steamclient 模式检查"
-        if (-not $scReady) {
-            Write-Err2 "缺文件，见上方清单。"
+        if (-not $scHasBinaries) {
+            Write-Err2 "缺文件，见上方清单与复制命令。"
             return
+        }
+        if (-not (Test-Path $scIni)) {
+            if (Initialize-ColdClientIni $game) {
+                Write-Ok ("已自动生成 " + $scIni)
+            } else {
+                Write-Err2 "ColdClientLoader.ini 生成失败"
+                return
+            }
         }
         Write-Ok "loader  : steamclient_loader_x64.exe"
         Write-Ok "dll     : steamclient64.dll"
@@ -94,7 +173,7 @@ switch ($sel) {
             } else {
                 Write-Warn2 ("Exe 指向: " + $exePath)
                 Write-Warn2 ("当前游戏: " + $expect)
-                Write-Info  "  不一致时需手动改 ColdClientLoader.ini 的 Exe / ExeRunDir。"
+                Write-Info  "  用 [5] 可按当前游戏目录重新生成。"
             }
         }
     }
@@ -141,6 +220,14 @@ switch ($sel) {
         if (Test-GameRunning) { Write-Err2 "请先完全退出游戏"; return }
         $script = Join-Path $P.Steam "install_emu.ps1"
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -GameDir $game
+    }
+    "5" {
+        if (Initialize-ColdClientIni $game) {
+            Write-Ok ("已重新生成 " + $scIni)
+            Write-Info ("  Exe = " + (Join-Path $game "MonsterHunterWilds.exe"))
+        } else {
+            Write-Err2 "生成失败"
+        }
     }
     default { Write-Info "已返回" }
 }

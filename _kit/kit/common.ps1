@@ -229,17 +229,25 @@ function Test-HostsConfigured {
 }
 
 function Test-CaInstalled {
-    # 用 X509Store 而不是 Cert: 盘：从 pwsh 7 派生的 PS 5.1 子进程里
-    # Cert: 驱动器可能不可用，会导致永远返回 false 的误报。
-    try {
-        $s = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root", "CurrentUser")
-        $s.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
-        $c = $s.Certificates | Where-Object { $_.Subject -like "*MHWilds Beta Offline*" }
-        $s.Close()
-        return [bool]$c
-    } catch {
-        return $false
+    # 两个存储都要查：install_ca.ps1 装 CurrentUser，早期也可能手动装过 LocalMachine。
+    # 只查 CurrentUser 会导致「明明还装着却报未安装」，或卸载后误判残留。
+    foreach ($loc in @("CurrentUser", "LocalMachine")) {
+        $c = Get-ChildItem ("Cert:\" + $loc + "\Root") -ErrorAction SilentlyContinue |
+             Where-Object { $_.Subject -like "*MHWilds Beta Offline*" }
+        if ($c) { return $true }
     }
+    return $false
+}
+
+# 返回本 CA 在哪些存储里存在，用于状态显示与卸载前盘点
+function Get-CaStores {
+    $out = @()
+    foreach ($loc in @("CurrentUser", "LocalMachine")) {
+        $c = Get-ChildItem ("Cert:\" + $loc + "\Root") -ErrorAction SilentlyContinue |
+             Where-Object { $_.Subject -like "*MHWilds Beta Offline*" }
+        if ($c) { $out += $loc }
+    }
+    return $out
 }
 
 function Test-GameRunning {

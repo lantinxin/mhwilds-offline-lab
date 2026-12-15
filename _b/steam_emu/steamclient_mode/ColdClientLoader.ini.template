@@ -1,0 +1,29 @@
+[SteamClient]
+; ---------------------------------------------------------------------------
+; 这个文件是**模板**，不要直接改它。
+;
+; 菜单 [5] 会用模板生成真正的 ColdClientLoader.ini，并把下面两行自动填成
+; 你本机的游戏路径。也可以手动把 Exe / ExeRunDir 改成你的实际路径。
+;
+; Exe        = 游戏主程序完整路径
+; ExeRunDir  = 游戏根目录
+; ---------------------------------------------------------------------------
+Exe=__GAME_EXE__
+ExeRunDir=__GAME_DIR__
+ExeCommandLine=
+AppId=3065170
+SteamClientDll=steamclient.dll
+SteamClient64Dll=steamclient64.dll
+
+[Injection]
+ForceInjectSteamClient=0
+ForceInjectGameOverlayRenderer=0
+DllsToInjectFolder=
+IgnoreInjectionError=1
+IgnoreLoaderArchDifference=0
+
+[Persistence]
+Mode=0
+
+[Debug]
+ResumeByDebugger=0
