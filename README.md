@@ -19,11 +19,11 @@
 | 功能 | 状态 |
 |---|---|
 | 单人在线（含任务、保存） | ✅ **完整可用** |
-| 创建私人大厅 | ⚠️ 卡在「正在连接中」（见 `交接文档-第三阶段.md` 第七节） |
+| 创建私人大厅 | ⚠️ 卡在「正在连接中」 |
 | 多人大厅 / 联机 | ❌ 协议层为专用服务器架构，非 P2P，无数据基础 |
 
 > 路由共 **45 条**，覆盖登录 → 大厅 → 任务 → 结算全流程。
-> 详细技术细节见 `交接文档-第三阶段.md`（R1152 根因、证书、HTTP/2、路由回退等）。
+> 从零开始重置并完整跑通一次，见 [从头重置存档并完整测试](#从头重置存档并完整测试)。
 
 ---
 
@@ -267,11 +267,144 @@ _b/
 
 **⑤ UI 显示为空不代表流程卡死**
 `/v1/consent/countries/zh-hans` 的列表、用户协议正文即使显示为空，游戏往往仍能继续往下走。
-实测：国家列表空白时点中间按钮可通过；协议页三个按钮中点**左边会闪退**、点**右边弹同意框**、点**中间直接进入**。
-先试能不能点过去，再纠结显示问题。
+**国家列表空白时直接点中间按钮即可通过；协议页三个按钮中点左边会闪退、点右边弹同意框、点中间直接进入。**
+先试能不能点过去，再纠结显示问题。完整操作要点见 [从头重置存档并完整测试](#从头重置存档并完整测试)。
 
 > `countries` 的正确响应形态是**对象包数组**：`{"language":"zh-hans","countries":[{"country_code":"CN","country_name":"中国"}]}`。
 > 直接返回纯数组 `[{...}]` 会让客户端**不再请求后续接口**，直接退回「无法连接至网络」。
+
+---
+
+## 从头重置存档并完整测试
+
+想验证「全新玩家」路径，或者准备从零录一遍完整流程时，按下面做。
+这条流程已实测走通：清空本地存档 → 启动 → 走完首次设置 → 建角色 → 进大厅 → 接任务 → 保存，全程无报错。
+
+### 1. 本地存档在哪里
+
+游戏**不写自己的目录**，存档由 Steam 模拟层托管在：
+
+```
+%APPDATA%\GSE Saves\<AppId>\remote\win64_save\
+```
+
+MHWilds Ascendance OBT 的 AppId 是 `3065170`，所以完整路径是：
+
+```
+%APPDATA%\GSE Saves\3065170\remote\win64_save\
+```
+
+里面通常是 4 个文件：
+
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `SS4_data00-1.bin` | 约 97 KB | 主存档 |
+| `SS4_data002Slot.bin` | 约 193 KB | 第 2 槽位 |
+| `SS4_data003Slot.bin` | 约 193 KB | 第 3 槽位 |
+| `SS4_data004Slot.bin` | 约 193 KB | 第 4 槽位 |
+
+> AppId 也可以从游戏目录的 `steam_appid.txt` 读到，不必死记。
+
+### 2. 备份（先做这一步）
+
+```powershell
+$src = "$env:APPDATA\GSE Saves\3065170"
+$dst = "$env:USERPROFILE\Desktop\MHWilds-save-backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+
+New-Item -ItemType Directory -Force -Path $dst | Out-Null
+Copy-Item -Path "$src\*" -Destination $dst -Recurse -Force
+
+# 核对文件数与总字节数，两边必须一致
+Get-ChildItem $src -Recurse -File | Measure-Object Length -Sum
+Get-ChildItem $dst -Recurse -File | Measure-Object Length -Sum
+```
+
+**务必先备份再清空**。存档一旦被新进度覆盖就无法找回。
+
+### 3. 清空存档
+
+```powershell
+$saves = "$env:APPDATA\GSE Saves\3065170\remote\win64_save"
+Get-ChildItem $saves -File -Force | Remove-Item -Force
+```
+
+**只删 `win64_save` 里的文件，保留目录本身** —— 目录结构留着，模拟层会自己往里写新档。
+
+### 4. 重启桩与游戏
+
+存档是客户端本地的，**服务器侧不存任何存档**（S3 通配路由对所有 PUT/GET 都回空 200），
+所以清空本地就等于真正从头开始，不用清 `routes.json`、也不用重装证书。
+
+不过仍建议**重启一次桩**，让日志从干净状态开始，方便对照：
+
+```powershell
+# 停掉旧桩
+Get-NetTCPConnection -LocalPort 443 -State Listen |
+  Where-Object { $_.LocalAddress -eq '0.0.0.0' } |
+  ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+
+# 归档旧日志，便于之后 diff
+$log = "_b\logs\stub_$(Get-Date -Format 'yyyyMMdd').log"
+if (Test-Path $log) { Move-Item $log "$log.bak_$(Get-Date -Format 'HHmmss')" -Force }
+
+# 重新起桩（必须 0.0.0.0，不能只绑 127.0.0.1）
+Start-Process python -ArgumentList '"_b\stub\stub_server.py"','--host','0.0.0.0','--port','443' -WindowStyle Hidden
+Start-Sleep 5
+Get-NetTCPConnection -LocalPort 443 -State Listen   # 应看到 0.0.0.0:443
+
+# 起游戏（steamclient 模式，不要替换 DLL）
+$d = "_b\steam_emu\steamclient_mode"
+Start-Process "$d\steamclient_loader_x64.exe" -WorkingDirectory $d
+```
+
+### 5. 首次流程的操作要点（**两个坑，必看**）
+
+清空存档后走的是全新玩家路径：`选语言 → 选国家 → 用户协议 → 创建角色 → 登录 → 大厅`。
+其中有两处 UI 会误导人：
+
+| 环节 | 现象 | 正确操作 |
+|---|---|---|
+| **选国家 / 地区** | 列表**显示为空** | ⚠️ **直接点中间按钮即可通过**，不必等列表加载出来 |
+| **用户协议** | 三个按钮，界面可能空白 | ⚠️ **只点中间那个**（见下） |
+
+用户协议页三个按钮的实测结果：
+
+| 位置 | 结果 |
+|---|---|
+| **左边** | ❌ **闪退** |
+| 右边 | 弹出「同意分析协议」确认框 |
+| **中间** | ✅ **直接进入** |
+
+> 这两点是最容易卡住新手的地方。**列表为空不代表流程卡死**，能点过去就继续往下走。
+
+### 6. 判断是否真的从零开始
+
+看桩日志（`_b\logs\stub_<日期>.log`）。全新流程会先走一串**只有首次启动才会请求**的接口：
+
+```
+GET  /v1/consent/countries/zh-hans                    278 B
+GET  /v1/consent/restrictions/                         60 B
+GET  /v1/consent/documents/EAR-BX-WW/zh-hans/over     267 B
+GET  /consents/EAR-BX-WW/analysis/1/zh-hans.json      372 B
+POST /auth/login                                      291 B
+```
+
+画面会停在 **「调整画面亮度 2/3 — 最高亮度」** —— 这是全新存档才有的初次启动设置流程。
+如果你直接进了大厅并看到存档选择，说明清空没生效（检查是不是删错了目录，或游戏没完全退出就删）。
+
+日志里每行 `HIT` 都应有对应字节数，`STATS` 行应为 `未命中 0 | 错误 0`。
+
+### 7. 恢复备份
+
+```powershell
+$backup = "$env:USERPROFILE\Desktop\MHWilds-save-backup-<时间戳>"
+$saves  = "$env:APPDATA\GSE Saves\3065170\remote\win64_save"
+
+Get-ChildItem $saves -File -Force | Remove-Item -Force      # 先清掉新档
+Copy-Item -Path "$backup\*" -Destination $saves -Recurse -Force
+```
+
+游戏运行中不要覆盖存档，先退出游戏再恢复。
 
 ---
 
