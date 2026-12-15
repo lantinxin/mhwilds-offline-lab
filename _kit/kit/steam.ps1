@@ -131,103 +131,120 @@ if (-not $scReady) {
     Write-Info  "  详见该目录下的 PUT_FILES_HERE.md 与 README.experimental_steamclient.md。"
 }
 
-Write-Info ""
-Write-Info "  [1] 检查 / 生成配置 steamclient 模式（推荐）"
-Write-Info "  [2] 用 steamclient 模式启动游戏"
-Write-Info "  [3] 卸载 regular 模式（恢复原版 steam_api64.dll）"
-Write-Info "  [4] 安装 regular 模式（备选，MHWilds 会崩，仅供其它游戏参考）"
-Write-Info "  [5] 重新生成 ColdClientLoader.ini（游戏目录变了用这个）"
-Write-Info "  [0] 返回"
-Write-Info ""
-$sel = Read-Host "  请选择"
+# ---- 子菜单循环 ----
+# 检查完不退出：用户通常是「[1] 检查 -> 顺手 [2] 启动」，退出会逼他重进菜单。
+# 只有选 [0] 才真正返回主菜单。
+$stayInMenu = $true
+while ($stayInMenu) {
+    Write-Info ""
+    Write-Info "  [1] 检查 / 生成配置 steamclient 模式（推荐先做）"
+    Write-Info "  [2] 用 steamclient 模式启动游戏"
+    Write-Info "  [3] 卸载 regular 模式（恢复原版 steam_api64.dll）"
+    Write-Info "  [4] 安装 regular 模式（备选，MHWilds 会崩，仅供其它游戏参考）"
+    Write-Info "  [5] 重新生成 ColdClientLoader.ini（游戏目录变了用这个）"
+    Write-Info "  [0] 返回主菜单"
+    Write-Info ""
+    $sel = Read-Host "  请选择"
 
-switch ($sel) {
-    "1" {
-        Write-Head "steamclient 模式检查"
-        if (-not $scHasBinaries) {
-            Write-Err2 "缺文件，见上方清单与复制命令。"
-            return
+    switch ($sel) {
+        "1" {
+            Write-Head "steamclient 模式检查"
+            if (-not $scHasBinaries) {
+                Write-Err2 "缺文件，见上方清单与复制命令。"
+                continue
+            }
+            if (-not (Test-Path $scIni)) {
+                if (Initialize-ColdClientIni $game) {
+                    Write-Ok ("已自动生成 " + $scIni)
+                } else {
+                    Write-Err2 "ColdClientLoader.ini 生成失败"
+                    continue
+                }
+            }
+            Write-Ok "loader  : steamclient_loader_x64.exe"
+            Write-Ok "dll     : steamclient64.dll"
+            Write-Ok "config  : ColdClientLoader.ini"
+            Write-Info ""
+            Write-Info "当前 ColdClientLoader.ini："
+            Get-Content $scIni | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
+            Write-Info ""
+            # 核对 ini 里指向的 exe 是否与当前游戏目录一致
+            $iniTxt = Get-Content $scIni -Raw
+            if ($iniTxt -match '(?m)^\s*Exe\s*=\s*(.+)$') {
+                $exePath = $matches[1].Trim()
+                $expect  = Join-Path $game "MonsterHunterWilds.exe"
+                if ($exePath -ieq $expect) {
+                    Write-Ok ("Exe 路径与游戏目录一致")
+                } else {
+                    Write-Warn2 ("Exe 指向: " + $exePath)
+                    Write-Warn2 ("当前游戏: " + $expect)
+                    Write-Info  "  用 [5] 可按当前游戏目录重新生成。"
+                }
+            }
+            # 顺便提醒桩的状态：没起桩就启动游戏一定连不上
+            Write-Info ""
+            if (Test-StubRunning) {
+                Write-Ok "桩正在运行，可以直接选 [2] 启动游戏。"
+            } else {
+                Write-Warn2 "桩没在运行。请先回主菜单选 [2] 起桩，再回来选 [2] 启动游戏。"
+            }
+            Write-Info ""
+            Write-Info "检查完毕，可继续在本菜单操作（选 [2] 启动游戏，选 [0] 返回主菜单）。"
         }
-        if (-not (Test-Path $scIni)) {
+        "2" {
+            if (-not $scReady) { Write-Err2 "steamclient 模式缺文件，先选 [1] 查看清单。"; continue }
+            if (Test-GameRunning) { Write-Err2 "游戏已在运行。"; continue }
+            if (-not (Test-StubRunning)) {
+                Write-Warn2 "桩没在运行，游戏会连不上服务器。建议先回主菜单选 [2] 起桩。"
+                $yn = Read-Host "  仍要启动游戏吗？(y/n)"
+                if ($yn -ne "y") { continue }
+            }
+            # 用 loader 启动，工作目录必须是 loader 所在目录（它按相对路径找 dll 和 ini）
+            Start-Process $scLoader -WorkingDirectory $scDir
+            Write-Ok "已通过 steamclient 模式启动游戏"
+            Write-Info "注意：steamclient 模式下不要替换游戏的 steam_api64.dll。"
+            Write-Info "验证桩是否收到流量：_b\logs\stub_YYYYMMDD.log 里应出现 RAW / HIT 行。"
+        }
+        "3" {
+            if (Test-GameRunning) { Write-Err2 "请先完全退出游戏"; continue }
+            if (-not (Test-Path $origBak)) {
+                Write-Info "没有 steam_api64.dll.orig 备份，说明 regular 模式没装过，无需卸载。"
+                continue
+            }
+            Copy-Item $origBak $gameDll -Force
+            Write-Ok ("已恢复原版 DLL -> " + $gameDll)
+            if (Test-Path $manifest) { Remove-Item $manifest -Force -ErrorAction SilentlyContinue }
+            $settings = Join-Path $game "steam_settings"
+            if (Test-Path $settings) {
+                Remove-Item $settings -Recurse -Force -ErrorAction SilentlyContinue
+                Write-Info ("已删除 regular 模式配置: " + $settings)
+            }
+        }
+        "4" {
+            Write-Warn2 "regular 模式会用 Goldberg 的 steam_api64.dll 替换游戏原版 DLL。"
+            Write-Warn2 "在 MHWilds 上这是已知崩溃原因（0xC0000005），不推荐使用。"
+            Write-Info  ""
+            if (-not (Test-Path $payload)) {
+                Write-Warn2 "缺少载荷："
+                Write-Info  ("    " + $payload)
+                Write-Info  "  从 gse_fork release 取 regular/x64/steam_api64.dll 放到该路径。"
+                continue
+            }
+            $yn = Read-Host "  确定要继续吗？(输入 yes 继续)"
+            if ($yn -ne "yes") { Write-Info "已取消"; continue }
+            if (Test-GameRunning) { Write-Err2 "请先完全退出游戏"; continue }
+            $script = Join-Path $P.Steam "install_emu.ps1"
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $script -GameDir $game
+        }
+        "5" {
             if (Initialize-ColdClientIni $game) {
-                Write-Ok ("已自动生成 " + $scIni)
+                Write-Ok ("已重新生成 " + $scIni)
+                Write-Info ("  Exe = " + (Join-Path $game "MonsterHunterWilds.exe"))
             } else {
-                Write-Err2 "ColdClientLoader.ini 生成失败"
-                return
+                Write-Err2 "生成失败"
             }
         }
-        Write-Ok "loader  : steamclient_loader_x64.exe"
-        Write-Ok "dll     : steamclient64.dll"
-        Write-Ok "config  : ColdClientLoader.ini"
-        Write-Info ""
-        Write-Info "当前 ColdClientLoader.ini："
-        Get-Content $scIni | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
-        Write-Info ""
-        # 核对 ini 里指向的 exe 是否与当前游戏目录一致
-        $iniTxt = Get-Content $scIni -Raw
-        if ($iniTxt -match '(?m)^\s*Exe\s*=\s*(.+)$') {
-            $exePath = $matches[1].Trim()
-            $expect  = Join-Path $game "MonsterHunterWilds.exe"
-            if ($exePath -ieq $expect) {
-                Write-Ok ("Exe 路径与游戏目录一致")
-            } else {
-                Write-Warn2 ("Exe 指向: " + $exePath)
-                Write-Warn2 ("当前游戏: " + $expect)
-                Write-Info  "  用 [5] 可按当前游戏目录重新生成。"
-            }
-        }
+        "0" { $stayInMenu = $false }
+        default { Write-Info "无效选项，请重新选择。" }
     }
-    "2" {
-        if (-not $scReady) { Write-Err2 "steamclient 模式缺文件，先选 [1] 查看清单。"; return }
-        if (Test-GameRunning) { Write-Err2 "游戏已在运行。"; return }
-        if (-not (Test-StubRunning)) {
-            Write-Warn2 "桩没在运行，游戏会连不上服务器。建议先回主菜单选 [2] 启动。"
-            $yn = Read-Host "  仍要启动游戏吗？(y/n)"
-            if ($yn -ne "y") { Write-Info "已取消"; return }
-        }
-        # 用 loader 启动，工作目录必须是 loader 所在目录（它按相对路径找 dll 和 ini）
-        Start-Process $scLoader -WorkingDirectory $scDir
-        Write-Ok "已通过 steamclient 模式启动游戏"
-        Write-Info "注意：steamclient 模式下不要替换游戏的 steam_api64.dll。"
-    }
-    "3" {
-        if (Test-GameRunning) { Write-Err2 "请先完全退出游戏"; return }
-        if (-not (Test-Path $origBak)) {
-            Write-Info "没有 steam_api64.dll.orig 备份，说明 regular 模式没装过，无需卸载。"
-            return
-        }
-        Copy-Item $origBak $gameDll -Force
-        Write-Ok ("已恢复原版 DLL -> " + $gameDll)
-        if (Test-Path $manifest) { Remove-Item $manifest -Force -ErrorAction SilentlyContinue }
-        $settings = Join-Path $game "steam_settings"
-        if (Test-Path $settings) {
-            Remove-Item $settings -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Info ("已删除 regular 模式配置: " + $settings)
-        }
-    }
-    "4" {
-        Write-Warn2 "regular 模式会用 Goldberg 的 steam_api64.dll 替换游戏原版 DLL。"
-        Write-Warn2 "在 MHWilds 上这是已知崩溃原因（0xC0000005），不推荐使用。"
-        Write-Info  ""
-        if (-not (Test-Path $payload)) {
-            Write-Warn2 "缺少载荷："
-            Write-Info  ("    " + $payload)
-            Write-Info  "  从 gse_fork release 取 regular/x64/steam_api64.dll 放到该路径。"
-            return
-        }
-        $yn = Read-Host "  确定要继续吗？(输入 yes 继续)"
-        if ($yn -ne "yes") { Write-Info "已取消"; return }
-        if (Test-GameRunning) { Write-Err2 "请先完全退出游戏"; return }
-        $script = Join-Path $P.Steam "install_emu.ps1"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $script -GameDir $game
-    }
-    "5" {
-        if (Initialize-ColdClientIni $game) {
-            Write-Ok ("已重新生成 " + $scIni)
-            Write-Info ("  Exe = " + (Join-Path $game "MonsterHunterWilds.exe"))
-        } else {
-            Write-Err2 "生成失败"
-        }
-    }
-    default { Write-Info "已返回" }
 }

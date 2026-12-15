@@ -73,13 +73,15 @@ call :banner
 call :quickstatus
 echo.
 echo   [1]  一键安装        生成证书、信任 CA、重定向 hosts
-echo   [2]  启动            起桩并启动游戏
+echo   [2]  起桩              启动本地服务桩（不启动游戏）
 echo   [3]  停止            关闭桩
 echo   [4]  状态检查        桩 / hosts / CA / 进程
-echo   [5]  Steam 伪装      steamclient 模式启动 / 检查 / 卸载
+echo   [5]  Steam 伪装        校验后启动游戏（steamclient 模式）
 echo   [6]  时间与 OBT      忽略时区与期限
 echo   [7]  卸载            移除 hosts / CA
 echo   [8]  打开日志目录
+echo.
+echo   开游戏请走: [2] 起桩 -^> [5] 校验后启动
 echo   [0]  退出
 echo.
 set "SEL="

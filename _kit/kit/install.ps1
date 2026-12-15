@@ -74,4 +74,12 @@ Write-Head "安装结果"
 Write-Info ("证书 : " + $(if (Test-CaInstalled) { "OK" } else { "未完成" }))
 Write-Info ("hosts: " + $(if (Test-HostsConfigured) { "OK" } else { "未完成" }))
 Write-Info ""
-Write-Info "下一步：回到菜单选 [2] 启动。"
+Write-Head "下一步（按顺序做）"
+Write-Info "  1) 回主菜单选 [2]  ——  只起桩，不会启动游戏"
+Write-Info "  2) 回主菜单选 [5]  ——  Steam 伪装"
+Write-Info "        先选 [1] 检查 steamclient 配置"
+Write-Info "        再选 [2] 用 steamclient 模式启动游戏"
+Write-Info ""
+Write-Info "  为什么不直接双击游戏 exe：游戏用的是原版 steam_api64.dll，"
+Write-Info "  直接跑会走真实 Steam 认证，而 OBT 的 AppID 已关服 —— 会早期崩溃，"
+Write-Info "  桩连一个请求都收不到。必须走 steamclient 注入模式绕过认证。"

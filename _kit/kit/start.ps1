@@ -1,7 +1,6 @@
 ﻿param(
     [string]$GameDir,
-    [switch]$Online,
-    [switch]$NoLaunch
+    [switch]$Online
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -83,23 +82,28 @@ if (Test-Path $selftest) {
     }
 }
 
-# ---- 启动游戏 ----
-if ($NoLaunch) { Write-Info "已跳过启动游戏（-NoLaunch）"; return }
-if (-not $game) { return }
-
-if (Test-GameRunning) {
-    Write-Warn2 "游戏已经在运行，跳过启动。"
-} else {
-    $exe = Join-Path $game "MonsterHunterWilds.exe"
-    if (Test-Path $exe) {
-        Write-Info ("启动游戏：" + $exe)
-        Start-Process -FilePath $exe -WorkingDirectory $game | Out-Null
-        Write-Ok "已拉起游戏进程"
-    } else {
-        Write-Err2 ("找不到 " + $exe)
-    }
+# ---- 不再由这里启动游戏 ----
+# 菜单 [2] 的职责是「把桩起好」，不是「拉起游戏」。
+#
+# 之前这里会直接 Start-Process MonsterHunterWilds.exe，但那是个陷阱：
+# 游戏用的是**原版** steam_api64.dll，直接跑 exe 会走真实 Steam 认证，
+# 而 OBT 的 AppID 3065170 已经关服 —— 认证失败后游戏在极早期就崩，
+# 桩一个请求都收不到（日志里全是「请求 0」），看起来像桩没生效。
+#
+# 正确路径是 steamclient 注入模式（菜单 [5] → [2]），它绕过 Steam 认证。
+# 所以这里只起桩，然后明确指引用户去 [5] 启动游戏。
+if ($game -and -not (Test-Path (Join-Path $game "MonsterHunterWilds.exe"))) {
+    Write-Warn2 ("游戏目录里找不到 MonsterHunterWilds.exe: " + $game)
 }
 
 Write-Info ""
-Write-Info "日志：_b\logs\server.out   |   _b\logs\ws_*.log"
-Write-Info "游戏内按 Insert 打开 REFramework 菜单。"
+Write-Head "桩已就绪，下一步"
+Write-Info "  **不要**直接双击 MonsterHunterWilds.exe，也不要让它自己启动。"
+Write-Info "  游戏必须走 steamclient 注入模式，否则会因 Steam 认证失败而崩溃。"
+Write-Info ""
+Write-Info "  请回到主菜单，依次执行："
+Write-Info "    [5] Steam 伪装  ->  先选 [1] 检查配置"
+Write-Info "                     ->  再选 [2] 用 steamclient 模式启动游戏"
+Write-Info ""
+Write-Info "日志：_b\logs\stub_YYYYMMDD.log   |   _b\logs\ws_*.log"
+Write-Info "判断桩是否正常：日志里出现 RAW / HIT 行就说明游戏流量到达了。"
