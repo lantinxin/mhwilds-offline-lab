@@ -17,6 +17,7 @@
 
 import argparse
 import datetime
+import ipaddress
 import os
 import sys
 
@@ -60,6 +61,49 @@ DOMAINS = [
 # 自测用的本地名（selftest 连 127.0.0.1 时也要能校验通过）
 LOCAL_NAMES = ["localhost", "127.0.0.1"]
 
+# 无 SNI 连接（客户端连回环 IP 时不带 SNI）用的兜底证书。
+# SAN 必须覆盖全部服务器域名 + 全部回环 IP，否则客户端在校验阶段就会断开。
+DEFAULT_CERT = "_default"
+DEFAULT_IP_NAMES = ["127.1.33.7", "127.0.0.1", "127.0.0.2", "127.0.0.3", "127.0.0.4"]
+
+
+def _is_ip(s):
+    return s.replace(".", "").isdigit()
+
+
+def cert_specs():
+    """返回 [(文件基名, [DNS SAN...], [IP SAN...])]"""
+    specs = []
+    for d in DOMAINS:
+        dns, ips = [d], []
+        if d == DOMAINS[0]:
+            # 第一张证书额外带上本地名，供 selftest 用
+            for n in LOCAL_NAMES:
+                if n == d:
+                    continue
+                (ips if _is_ip(n) else dns).append(n)
+        specs.append((d, dns, ips))
+    specs.append((DEFAULT_CERT, DOMAINS + ["localhost"], list(DEFAULT_IP_NAMES)))
+    return specs
+
+
+def cert_usable(crt, dns_names, ip_names, now):
+    """现有证书是否可用：有效期包含当前时间，且 SAN 覆盖全部所需名字。"""
+    nb = getattr(crt, "not_valid_before_utc", None)
+    na = getattr(crt, "not_valid_after_utc", None)
+    if nb is None:
+        nb = crt.not_valid_before.replace(tzinfo=datetime.timezone.utc)
+    if na is None:
+        na = crt.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+    if now < nb or now >= na:
+        return False
+    try:
+        san = crt.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        have_dns = set(san.get_values_for_type(x509.DNSName))
+        have_ips = set(str(i) for i in san.get_values_for_type(x509.IPAddress))
+        return set(dns_names) <= have_dns and set(ip_names) <= have_ips
+    except Exception:
+        return False
 
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
@@ -122,27 +166,16 @@ def load_or_make_ca(force):
     return crt, key
 
 
-def make_leaf(domain, ca_crt, ca_key, extra_names=()):
+def make_leaf(common_name, dns_names, ip_names, ca_crt, ca_key):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = utcnow()
-    sans = [x509.DNSName(domain)]
-    for n in extra_names:
-        sans.append(x509.DNSName(n) if not n.replace(".", "").isdigit()
-                    else x509.IPAddress(__import__("ipaddress").ip_address(n)))
-    if domain == DOMAINS[0]:
-        # 第一张证书额外带上本地名，供 selftest 用
-        for n in LOCAL_NAMES:
-            if n in domain:
-                continue
-            if n.replace(".", "").isdigit():
-                sans.append(x509.IPAddress(__import__("ipaddress").ip_address(n)))
-            else:
-                sans.append(x509.DNSName(n))
+    sans = [x509.DNSName(n) for n in dns_names]
+    sans += [x509.IPAddress(ipaddress.ip_address(n)) for n in ip_names]
 
     crt = (
         x509.CertificateBuilder()
         .subject_name(x509.Name([
-            x509.NameAttribute(NameOID.COMMON_NAME, domain),
+            x509.NameAttribute(NameOID.COMMON_NAME, common_name),
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, CA_ORG),
         ]))
         .issuer_name(ca_crt.subject)
@@ -186,19 +219,27 @@ def main():
     print("签发服务器证书 ...")
     summary = []
     made = 0
-    for d in DOMAINS:
+    specs = cert_specs()
+    now = utcnow()
+    for d, dns_names, ip_names in specs:
         crt_path = os.path.join(LEAF_DIR, d + ".crt")
         key_path = os.path.join(LEAF_DIR, d + ".key")
+        crt = None
+        status = None
         if (not args.force) and os.path.exists(crt_path) and os.path.exists(key_path):
-            with open(crt_path, "rb") as f:
-                crt = x509.load_pem_x509_certificate(f.read())
-            status = "复用"
-        else:
-            crt, key = make_leaf(d, ca_crt, ca_key)
+            try:
+                with open(crt_path, "rb") as f:
+                    crt = x509.load_pem_x509_certificate(f.read())
+                if cert_usable(crt, dns_names, ip_names, now):
+                    status = "复用"
+            except Exception:
+                crt = None
+        if status is None:
+            status = "重签" if crt is not None or os.path.exists(crt_path) else "新签"
+            crt, key = make_leaf(d, dns_names, ip_names, ca_crt, ca_key)
             with open(crt_path, "wb") as f:
                 f.write(crt.public_bytes(serialization.Encoding.PEM))
             write_key(key_path, key)
-            status = "新签"
             made += 1
         fp = crt.fingerprint(hashes.SHA1()).hex().upper()
         summary.append("  %-62s %s  SHA1=%s  到期=%s"
@@ -217,7 +258,7 @@ def main():
         "  Subject : %s" % ca_crt.subject.rfc4514_string(),
         "  SHA1    : %s" % ca_fp,
         "",
-        "叶子证书（%d 张，本次新签 %d 张）:" % (len(DOMAINS), made),
+        "叶子证书（%d 张，本次新签/重签 %d 张）:" % (len(specs), made),
     ] + summary
     with open(os.path.join(LEAF_DIR, "_summary.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

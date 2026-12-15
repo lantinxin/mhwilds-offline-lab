@@ -1,15 +1,8 @@
 ﻿# 把本地 CA 装进「当前用户」的根证书存储（游戏用 Windows 证书链校验时生效）
-# 必须以管理员身份运行：certutil -addstore -user 需要能在用户 Root 存储写入
+# 用户级 Root 存储的写入不需要管理员权限
 $ErrorActionPreference = "Stop"
 
 $caPath = Join-Path (Split-Path $PSScriptRoot -Parent) "certs\ca\rootCA.crt"
-
-$id = [Security.Principal.WindowsIdentity]::GetCurrent()
-$pr = New-Object Security.Principal.WindowsPrincipal($id)
-if (-not $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "需要管理员权限（写入用户根证书存储）。" -ForegroundColor Red
-    exit 1
-}
 
 if (-not (Test-Path $caPath)) {
     Write-Host ("找不到 CA：" + $caPath + "`n先跑 python _b/certs/make_certs.py") -ForegroundColor Red

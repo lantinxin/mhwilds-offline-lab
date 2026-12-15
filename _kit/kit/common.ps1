@@ -229,9 +229,17 @@ function Test-HostsConfigured {
 }
 
 function Test-CaInstalled {
-    $c = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue |
-         Where-Object { $_.Subject -like "*MHWilds Beta Offline*" }
-    return [bool]$c
+    # 用 X509Store 而不是 Cert: 盘：从 pwsh 7 派生的 PS 5.1 子进程里
+    # Cert: 驱动器可能不可用，会导致永远返回 false 的误报。
+    try {
+        $s = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root", "CurrentUser")
+        $s.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+        $c = $s.Certificates | Where-Object { $_.Subject -like "*MHWilds Beta Offline*" }
+        $s.Close()
+        return [bool]$c
+    } catch {
+        return $false
+    }
 }
 
 function Test-GameRunning {

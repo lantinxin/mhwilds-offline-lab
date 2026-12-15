@@ -15,19 +15,27 @@ if (-not $py) {
 $ver = (python -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null)
 Write-Ok ("Python " + $ver + "  " + $py.Source)
 
-$hasMsgpack = (python -c "import msgpack;print('ok')" 2>$null) -eq "ok"
-if (-not $hasMsgpack) {
-    Write-Warn2 "缺少 msgpack，尝试安装 ..."
-    python -m pip install --quiet msgpack h2 2>&1 | Out-Null
-    $hasMsgpack = (python -c "import msgpack;print('ok')" 2>$null) -eq "ok"
+$depsOk = (python -c "import msgpack, h2, cryptography;print('ok')" 2>$null) -eq "ok"
+if (-not $depsOk) {
+    Write-Warn2 "缺少依赖（msgpack / h2 / cryptography），尝试安装 ..."
+    python -m pip install --quiet msgpack h2 cryptography 2>&1 | Out-Null
+    $depsOk = (python -c "import msgpack, h2, cryptography;print('ok')" 2>$null) -eq "ok"
 }
-if ($hasMsgpack) { Write-Ok "msgpack 就绪" } else { Write-Err2 "msgpack 安装失败，桩无法运行" }
+if ($depsOk) { Write-Ok "Python 依赖就绪（msgpack, h2, cryptography）" } else { Write-Err2 "依赖安装失败；桩至少需要 msgpack，签发证书需要 cryptography" }
 
 # ---- 2. 证书 ----
 Write-Info "[2/4] 生成/复用证书"
 $mk = Join-Path $P.Certs "make_certs.py"
 if (-not (Test-Path $mk)) { Write-Err2 ("缺少 " + $mk); return }
 python $mk 2>&1 | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
+
+$defCrt = Join-Path $P.Certs "leaf\_default.crt"
+$defKey = Join-Path $P.Certs "leaf\_default.key"
+if ((Test-Path $defCrt) -and (Test-Path $defKey)) {
+    Write-Ok "_default 兜底证书就绪（无 SNI 连接用，SAN 含回环 IP）"
+} else {
+    Write-Warn2 "缺少 _default 证书，稍后启动时会再尝试自动签发"
+}
 
 # ---- 3. 根证书 ----
 Write-Info "[3/4] 安装根证书到 CurrentUser\Root"
