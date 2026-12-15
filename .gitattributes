@@ -1,0 +1,44 @@
+# ---- 换行符策略（关键）----
+#
+# 背景：GitHub 的 "Download ZIP" 直接打包仓库 blob 的原始字节。
+# 所以如果仓库里存的是裸 LF，下载解压后 .cmd 就是裸 LF ——
+# cmd.exe 的批处理解析器要求 CRLF，遇到裸 LF 会把整个文件当成
+# 一个畸形的逻辑行，自举块失效，表现为满屏
+# 「'K)' 不是内部或外部命令」这类报错。
+#
+# 注意 git 的语义陷阱：
+#   text eol=crlf  → 仓库里**仍然存 LF**，只在检出时转 CRLF。
+#                    对 ZIP 下载无效！
+#   -text / binary → 完全不做转换，仓库里存什么就是什么。
+#                    这才是我们需要的：工作区是 CRLF，仓库就存 CRLF。
+#
+# 本项目是 Windows-only，用 -text 让 CRLF 原样入库是最稳的做法。
+
+# ---- Windows 批处理：必须 CRLF（cmd.exe 硬要求）----
+*.cmd  -text
+*.bat  -text
+
+# ---- PowerShell：项目约定 UTF-8 with BOM + CRLF ----
+# 无 BOM 的 .ps1 在 PowerShell 5.1 下会按 ANSI(GBK) 解码，中文必乱。
+*.ps1  -text
+*.psm1 -text
+
+# ---- Python / 文档：与现有工作区保持一致（CRLF）----
+*.py   -text
+*.md   -text
+*.txt  -text
+
+# ---- JSON：数据文件，仓库内保持 LF，避免大文件产生无意义 diff ----
+# routes.json 有 39KB，用 LF 存储体积更小；它不参与 cmd/PS 解析，无换行要求。
+*.json text eol=lf
+
+# ---- 二进制：禁止任何转换 ----
+*.dll  binary
+*.exe  binary
+*.7z   binary
+*.zip  binary
+*.crt  binary
+*.key  binary
+*.bin  binary
+*.png  binary
+*.jpg  binary
