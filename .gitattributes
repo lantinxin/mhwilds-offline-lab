@@ -27,6 +27,8 @@
 *.py   -text
 *.md   -text
 *.txt  -text
+*.template -text
+*.ini  -text
 
 # ---- JSON：数据文件，仓库内保持 LF，避免大文件产生无意义 diff ----
 # routes.json 有 39KB，用 LF 存储体积更小；它不参与 cmd/PS 解析，无换行要求。
