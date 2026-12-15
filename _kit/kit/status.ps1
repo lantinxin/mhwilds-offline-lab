@@ -26,11 +26,25 @@ Write-Info ("根证书     : " + $ca)
 if (Test-GameRunning) { Write-Info "游戏进程   : 运行中" } else { Write-Info "游戏进程   : 未运行" }
 
 if (Test-Path $P.Steam) {
-    $payload = Join-Path $P.Steam "payload\steam_api64.dll"
+    # steamclient 模式（推荐）：保留原版 steam_api64.dll，loader 注入 steamclient64.dll
+    $scDir    = Join-Path $P.Steam "steamclient_mode"
+    $scLoader = Join-Path $scDir "steamclient_loader_x64.exe"
+    $scDll64  = Join-Path $scDir "steamclient64.dll"
+    $scIni    = Join-Path $scDir "ColdClientLoader.ini"
+    $scReady  = (Test-Path $scLoader) -and (Test-Path $scDll64) -and (Test-Path $scIni)
+
+    # regular 模式（备选）：替换游戏 DLL，MHWilds 上会崩 0xC0000005
+    $payload  = Join-Path $P.Steam "payload\steam_api64.dll"
     $manifest = Join-Path $P.Steam "install_manifest.json"
-    if (Test-Path $manifest) { Write-Warn2 "Steam 伪装   : 已安装" }
-    elseif (Test-Path $payload) { Write-Info "Steam 伪装   : 未安装（载荷已就绪）" }
-    else { Write-Info "Steam 伪装   : 未安装（载荷缺失，需自行下载 Goldberg）" }
+
+    Write-Info ("Steam 伪装   : steamclient 模式 " + $(if ($scReady) { "就绪（推荐）" } else { "缺文件" }))
+    if (Test-Path $manifest) {
+        Write-Warn2 "regular 模式 : 已安装（游戏 DLL 已被替换，MHWilds 会崩 0xC0000005，建议卸载）"
+    } elseif (Test-Path $payload) {
+        Write-Info "regular 模式 : 未安装（载荷已就绪）"
+    } else {
+        Write-Info "regular 模式 : 未安装（载荷缺失）"
+    }
 }
 
 Write-Head "hosts 里的重定向条目"

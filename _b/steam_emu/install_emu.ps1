@@ -1,14 +1,21 @@
-﻿# 安装 Goldberg Steam 模拟层（脱离 Steam 客户端启动）
+﻿# 安装 Goldberg Steam 模拟层 —— regular 模式（替换 steam_api64.dll）
+#
+# ⚠️ 本模式在 MHWilds 上会崩 0xC0000005，不推荐使用。
+#    推荐用 steamclient 注入模式（_b\steam_emu\steamclient_mode\），
+#    它保留游戏原版 steam_api64.dll 不动。见 README「脱离 Steam 启动」。
+#    本脚本保留仅供其它游戏参考。
+#
 # 用途：官方 OBT 关服 + Steam 不再允许启动时，让游戏以为自己在 Steam 环境里
 #
 # 前提：
 #   1) 先把 Goldberg 的 steam_api64.dll 放到 payload\steam_api64.dll
-#      （从 https://github.com/alex47exe/gse_fork 或 metrixmedia/SteamEmulator 的 release 解压）
+#      （从 https://github.com/alex47exe/gse_fork 的 regular 构建解压）
 #   2) 完全退出游戏 和 Steam 客户端（DLL 被占用时无法替换）
 #
 # 用法（管理员 PowerShell）：
 #   powershell -ExecutionPolicy Bypass -File _b\steam_emu\install_emu.ps1
 #   powershell -ExecutionPolicy Bypass -File _b\steam_emu\install_emu.ps1 -GameDir "E:\...\MonsterHunterWildsBetatest"
+#   powershell -ExecutionPolicy Bypass -File _b\steam_emu\install_emu.ps1 -Force   # 跳过确认
 
 param(
     [string]$GameDir = "E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest",
@@ -22,9 +29,22 @@ $dll  = Join-Path $GameDir "steam_api64.dll"
 $bak  = Join-Path $GameDir "steam_api64.dll.orig"
 $payload = Join-Path $here "payload\steam_api64.dll"
 
-Write-Host "=== Goldberg Steam 模拟层安装 ===" -ForegroundColor Cyan
+Write-Host "=== Goldberg Steam 模拟层安装（regular 模式：替换 DLL）===" -ForegroundColor Cyan
+Write-Host "  注意：本模式在 MHWilds 上会崩 0xC0000005，推荐用 steamclient 模式。" -ForegroundColor Yellow
 Write-Host ("  游戏目录: " + $GameDir)
 Write-Host ("  AppID   : " + $AppId)
+
+# 0) 二次确认（除非 -Force）
+if (-not $Force) {
+    Write-Host ""
+    Write-Host "  即将用模拟层替换游戏原版 steam_api64.dll。" -ForegroundColor Yellow
+    Write-Host "  原 DLL 会备份为 steam_api64.dll.orig，可用 uninstall_emu.ps1 恢复。" -ForegroundColor Yellow
+    $yn = Read-Host "  确定继续吗？(输入 yes 继续)"
+    if ($yn -ne "yes") {
+        Write-Host "  已取消。" -ForegroundColor Yellow
+        exit 0
+    }
+}
 
 # 1) 进程检查
 if (Get-Process MonsterHunterWilds -ErrorAction SilentlyContinue) {
@@ -40,7 +60,7 @@ if (Get-Process steam -ErrorAction SilentlyContinue) {
 # 2) 载荷检查
 if (-not (Test-Path $payload)) {
     Write-Host ("  缺少模拟层 DLL：" + $payload) -ForegroundColor Red
-    Write-Host "  请从 release 解压 steam_api64.dll 放到该路径后重试。" -ForegroundColor Yellow
+    Write-Host "  从 gse_fork 的 regular 构建取 steam_api64.dll 放到该路径后重试。" -ForegroundColor Yellow
     exit 3
 }
 

@@ -65,15 +65,59 @@
 
 【Steam 伪装怎么用】
 
-  官方关服后 Steam 可能不再允许启动该 App。这时：
+  官方关服后 Steam 可能不再允许启动该 App，需要模拟 Steam 环境。
 
-    1. 下载 Goldberg（https://github.com/alex47exe/gse_fork/releases）
-    2. 取 release/regular/x64/steam_api64.dll
-    3. 放到 _b\steam_emu\payload\steam_api64.dll
-    4. 退出游戏和 Steam，菜单选 [5] 安装
+  重要：有两种做法，本工具只用其中一种，选错会崩。
 
-  原 DLL 会自动备份为 steam_api64.dll.orig，随时可卸载恢复。
+    steamclient 模式（推荐，实测可用）
+      保留游戏原版 steam_api64.dll 不动，
+      由 loader 注入 steamclient64.dll。
 
+    regular 模式（不要用）
+      用 Goldberg 的 steam_api64.dll 替换游戏原版 DLL。
+      在 MHWilds 上会崩 0xC0000005。
+      网上多数 Goldberg 教程讲的是这个，但本游戏不适用。
+
+  ---- steamclient 模式怎么配 ----
+
+  1. 下载 gse_fork 的 experimental steamclient 构建
+       https://github.com/alex47exe/gse_fork/releases
+
+  2. 解压后把这些文件放进 _b\steam_emu\steamclient_mode\ ：
+
+       steamclient.dll
+       steamclient64.dll
+       ColdClientLoader.ini
+       steamclient_loader_x32.exe
+       steamclient_loader_x64.exe
+       GameOverlayRenderer.dll        （建议一并放入）
+       GameOverlayRenderer64.dll      （建议一并放入）
+
+     本工具不分发这些文件（版权原因），需自行准备。
+
+  3. 打开 ColdClientLoader.ini，确认这两行是你的游戏路径：
+
+       Exe=E:\...\MonsterHunterWildsBetatest\MonsterHunterWilds.exe
+       ExeRunDir=E:\...\MonsterHunterWildsBetatest
+
+     AppId 必须是 3065170，不要改。
+
+  4. 菜单选 [5] Steam 伪装 -> [1] 检查 -> [2] 启动
+
+  ---- 怎么确认没搞错 ----
+
+  游戏目录里这两个文件应该都是 298,384 字节：
+
+       steam_api64.dll
+       steam_api64.dll.orig
+
+  如果 steam_api64.dll 不是这个大小，说明被 regular 模式替换过。
+  菜单选 [5] -> [3] 可以恢复原版 DLL。
+
+  ---- 两种模式的配置别混用 ----
+
+    steamclient 模式的配置放在 steamclient64.dll 旁边
+    regular  模式的配置是游戏目录下的 steam_settings\
 
 【时间与时区】
 

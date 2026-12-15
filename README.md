@@ -85,7 +85,7 @@ OBT 客户端有硬性的在线依赖，关服后表现为三类错误：
   [2]  启动            起桩并启动游戏
   [3]  停止            关闭桩
   [4]  状态检查        桩 / hosts / CA / 进程
-  [5]  Steam 伪装      安装或移除模拟层
+  [5]  Steam 伪装      steamclient 模式启动 / 检查 / 卸载
   [6]  时间与 OBT      忽略时区与期限
   [7]  卸载            移除 hosts / CA
   [8]  打开日志目录
@@ -100,7 +100,7 @@ OBT 客户端有硬性的在线依赖，关服后表现为三类错误：
 | **2 启动** | 前置校验 → 起桩（离线回放）→ 自检 4 个域名证书 → 拉起游戏 exe |
 | **3 停止** | 关掉 443 上的桩进程 |
 | **4 状态** | 桩/hosts/CA/进程/端口/hosts 条目/最近日志一次看全 |
-| **5 Steam 伪装** | 交互式安装/卸载 Goldberg 模拟层（原 DLL 自动备份） |
+| **5 Steam 伪装** | `steamclient` 模式（保留原版 DLL，推荐）的检查与启动；`regular` 模式（替换 DLL）保留为备选并带警告 |
 | **6 时间与 OBT** | 体检 OBT 窗口、JWT 过期、响应里的时间窗口、Date 头；加 `-Fix` 一键修复 |
 | **7 卸载** | 停桩 → 移除 hosts（UAC）→ 卸 CA → 可选卸 Steam 伪装 |
 
@@ -123,6 +123,29 @@ OBT 客户端有硬性的在线依赖，关服后表现为三类错误：
 
 - Windows 10/11 x64，Python 3.11+
 - `pip install msgpack h2 cryptography`
+
+### 0.5 准备 Steam 模拟层（steamclient 模式）
+
+官方关服后需要模拟 Steam 环境才能启动游戏。**注意用 `steamclient` 注入模式，
+不要替换游戏的 `steam_api64.dll`**（替换会崩 `0xC0000005`）。
+
+本仓库不分发这些二进制，需自行准备到 `_b\steam_emu\steamclient_mode\`：
+
+```
+steamclient.dll
+steamclient64.dll
+ColdClientLoader.ini
+steamclient_loader_x32.exe
+steamclient_loader_x64.exe
+GameOverlayRenderer.dll        （建议一并放入）
+GameOverlayRenderer64.dll      （建议一并放入）
+```
+
+来源：[gse_fork releases](https://github.com/alex47exe/gse_fork) 的
+**experimental steamclient 构建**。放好后把 `ColdClientLoader.ini` 里的
+`Exe` / `ExeRunDir` 改成你的游戏路径、`AppId` 保持 `3065170`。
+
+完整说明见 [脱离 Steam 启动](#脱离-steam-启动)。
 
 ### 1. 生成并信任证书
 
@@ -217,7 +240,7 @@ _b/
 ├─ tools/switch_mode.ps1    在线 / 离线模式切换（带进程保护）
 ├─ tools/refresh_tokens.py  刷新 routes 里 JWT 的 exp
 ├─ selftest.py              证书链 + SNI + msgpack 自测
-└─ steam_emu/               Goldberg Steam 模拟层安装/卸载
+└─ steam_emu/               Steam 模拟层（steamclient 注入模式为主，regular 替换为备选）
 ```
 
 ---
@@ -410,17 +433,90 @@ Copy-Item -Path "$backup\*" -Destination $saves -Recurse -Force
 
 ## 脱离 Steam 启动
 
-官方关服后 Steam 可能不再允许启动该 App。`_b/steam_emu/` 提供可逆的模拟层安装：
+官方关服后 Steam 可能不再允许启动该 App。`_b/steam_emu/` 提供 Steam 模拟层，
+但**有两种截然不同的实现方式，本项目只用其中一种** —— 这点很重要，选错会崩。
 
-```powershell
-# 退出游戏和 Steam 后
-powershell -ExecutionPolicy Bypass -File "_b\steam_emu\install_emu.ps1"
-# 回滚
-powershell -ExecutionPolicy Bypass -File "_b\steam_emu\uninstall_emu.ps1"
+| 模式 | 做法 | 本项目状态 |
+|---|---|---|
+| **`steamclient` 模式** | 保留游戏**原版** `steam_api64.dll` 不动，由 `steamclient_loader_x64.exe` 注入 `steamclient64.dll` | ✅ **推荐，实测走通的唯一路径** |
+| `regular` 模式 | 用 Goldberg 的 `steam_api64.dll` **替换**游戏原版 DLL | ❌ **MHWilds 上会崩 `0xC0000005`，不要用** |
+
+> **这是本项目最容易踩的坑**：网上大多数 Goldberg 教程讲的是 `regular` 模式（替换 DLL），
+> 但 MHWilds 不能这么做。正确做法是 `steamclient` 模式，游戏目录里的
+> `steam_api64.dll` 必须保持**原版 298,384 字节**不变。
+
+### 快速开始（steamclient 模式）
+
+**1. 准备 `steamclient_mode/` 目录**
+
+本仓库**不分发**这些二进制（版权原因）。从
+[gse_fork releases](https://github.com/alex47exe/gse_fork/releases) 下载
+**experimental steamclient 构建**，解压后把下列文件放进 `_b\steam_emu\steamclient_mode\`：
+
+```
+_b\steam_emu\steamclient_mode\
+├─ steamclient.dll
+├─ steamclient64.dll
+├─ ColdClientLoader.ini
+├─ steamclient_loader_x32.exe
+├─ steamclient_loader_x64.exe
+├─ GameOverlayRenderer.dll        （建议一并放入，部分程序会检测它是否存在）
+├─ GameOverlayRenderer64.dll      （建议一并放入）
+├─ extra_dlls\                    （可选：内存补丁 DLL）
+└─ userdata\
 ```
 
-需要先把 [Goldberg](https://github.com/alex47exe/gse_fork) 的 `steam_api64.dll`
-（`release/regular/x64/`）放到 `_b/steam_emu/payload/`。项目本身不分发该 DLL。
+> 该目录下自带的 `README.experimental_steamclient.md` 是原作者说明，可对照检查。
+
+**2. 确认 `ColdClientLoader.ini` 指向你的游戏**
+
+```ini
+[SteamClient]
+Exe=E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest\MonsterHunterWilds.exe
+ExeRunDir=E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest
+AppId=3065170
+SteamClientDll=steamclient.dll
+SteamClient64Dll=steamclient64.dll
+```
+
+`Exe` / `ExeRunDir` 必须是**你自己的**游戏路径，`AppId` 必须是 `3065170`。
+
+**3. 启动**
+
+菜单 `[5] Steam 伪装` → 选 `[1]` 检查 → 选 `[2]` 启动。
+
+或直接命令行（**工作目录必须是 loader 所在目录**，它按相对路径找 dll 和 ini）：
+
+```powershell
+$d = "_b\steam_emu\steamclient_mode"
+Start-Process "$d\steamclient_loader_x64.exe" -WorkingDirectory $d
+```
+
+**4. 确认没有误用 regular 模式**
+
+```powershell
+# 游戏目录里这两个文件应该都是 298,384 字节（原版大小）
+Get-ChildItem "E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest" -Filter "steam_api64*" |
+  Select-Object Name, Length
+```
+
+如果 `steam_api64.dll` 大小不是 298,384，说明被 regular 模式替换过，
+用菜单 `[5]` → `[3]` 恢复原版 DLL。
+
+### 关于 `regular` 模式（备选，不建议）
+
+`install_emu.ps1` / `uninstall_emu.ps1` 保留的是 regular 模式（替换 DLL）的实现，
+**仅供其它游戏参考**。在 MHWilds 上实测会崩 `0xC0000005`，原因是该游戏的 Steam 接口调用
+在 DLL 被替换后行为不一致。
+
+菜单里保留它但加了警告，安装前需要输入 `yes` 二次确认。用之前请务必确认：
+
+- 游戏目录里已有 `steam_api64.dll.orig` 备份（卸载时靠它恢复）
+- 你清楚自己不是在 MHWilds 上用
+
+> 两种模式的配置文件位置也不同：`steamclient` 模式的配置放在
+> `steamclient64.dll` 旁边；`regular` 模式的配置是游戏目录下的 `steam_settings/`。
+> 两者**不要混用**。
 
 ---
 
@@ -449,4 +545,5 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | ForEach-Object { Stop-Proces
 
 - [REFramework](https://github.com/praydog/REFramework) — 运行时脚本与内存访问
 - [Goldberg Steam Emulator](https://github.com/alex47exe/gse_fork) — Steam API 模拟
+  （本项目用其 **steamclient 注入模式**，不替换游戏原版 `steam_api64.dll`）
 - 协议结构来自对客户端二进制与 OBT 期间流量的分析
