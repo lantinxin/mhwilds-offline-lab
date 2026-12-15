@@ -1,12 +1,17 @@
 [SteamClient]
 ; ---------------------------------------------------------------------------
-; 这个文件是**模板**，不要直接改它。
+; TEMPLATE FILE - do not edit this one directly.
 ;
-; 菜单 [5] 会用模板生成真正的 ColdClientLoader.ini，并把下面两行自动填成
-; 你本机的游戏路径。也可以手动把 Exe / ExeRunDir 改成你的实际路径。
+; Menu [5] generates the real ColdClientLoader.ini from this template and
+; fills in your local game paths automatically. You can also copy this file
+; to ColdClientLoader.ini and replace the two placeholders by hand.
 ;
-; Exe        = 游戏主程序完整路径
-; ExeRunDir  = 游戏根目录
+; Exe       = full path to the game executable
+; ExeRunDir = game root directory
+;
+; NOTE: comments are intentionally ASCII-only. The generated ini is written
+; in the system ANSI codepage because ColdClientLoader does not reliably
+; handle UTF-8, so non-ASCII text here would come out garbled.
 ; ---------------------------------------------------------------------------
 Exe=__GAME_EXE__
 ExeRunDir=__GAME_DIR__
