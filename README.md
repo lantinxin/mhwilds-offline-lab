@@ -551,6 +551,121 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | ForEach-Object { Stop-Proces
 
 ---
 
+## 手柄支持
+
+### 一句话
+
+**Xbox 手柄（XInput）即插即用；PS5、Switch / NS2 手柄需要先用软件转成 XInput。**
+
+### 为什么会这样
+
+游戏本身通过 Steam Input 读手柄，而 Steam Input 的数据由模拟层提供。
+模拟层 Windows 端的手柄后端是 [libgamepad](https://github.com/mtwilliams/libgamepad)，
+**它的 Windows 实现只调用 `XInputGetState`**：
+
+```c
+#if defined(_WIN32)
+#   include "xinput.h"
+#   pragma comment(lib, "XINPUT9_1_0.lib")
+
+static void GamepadUpdateDevice(GAMEPAD_DEVICE gamepad) {
+    XINPUT_STATE xs;
+    if (XInputGetState(gamepad, &xs) == 0) {   // 唯一的数据来源
+        ...
+    }
+}
+```
+
+对比两个平台的实现规模：
+
+| 平台 | 代码量 | 后端能力 |
+|---|---|---|
+| Windows | 约 1.4 KB | 仅 XInput |
+| Linux | 约 16 KB | evdev / ioctl / EVIOC / hidraw 完整 HID |
+
+Windows 端**没有任何 HID 枚举代码**，所以它看不见走 HID 接口的 DualSense、
+Switch Pro 等手柄——即使系统已经识别到设备。
+
+> **限制不在游戏侧**。游戏自带的 `actionManifest` 声明了六种手柄类型
+> （`controller_xboxone` / `xboxelite` / `xbox360` / `ps5` / `ps4` / `switch_pro` / `neptune`），
+> 也就是说只要手柄数据能进到 XInput 槽位，游戏就能正确识别并切换键位提示。
+
+### 各手柄对照
+
+| 手柄 | 直连可用 | 需要中转 | 推荐工具 |
+|---|---|---|---|
+| Xbox One / Series | ✅ | — | — |
+| Xbox 360 | ✅ | — | — |
+| Xbox Elite | ✅ | — | — |
+| PS5 DualSense | ❌ | ✅ | [DualSenseX](https://github.com/Paliverse/DualSenseX) 或 [DS4Windows](https://github.com/Ryochan7/DS4Windows) |
+| PS4 DualShock 4 | ❌ | ✅ | DS4Windows |
+| Switch Pro / NS2 Pro | ❌ | ✅ | [BetterJoy](https://github.com/Davidobot/BetterJoy) 或 DS4Windows |
+| Steam Deck（外接） | ❌ | ✅ | 视串流方式而定 |
+
+### 解决办法：用 ViGEm 把非 Xbox 手柄转成 XInput
+
+原理是一条链：
+
+```
+真实手柄 (HID)  →  中转工具  →  ViGEm 虚拟 Xbox 手柄  →  模拟层 XInputGetState 读到
+```
+
+**步骤：**
+
+1. 安装 [ViGEm Bus 驱动](https://github.com/nefarius/ViGEmBus/releases)（装完需重启）
+2. 按上表选一个中转工具并安装
+3. 工具里确认手柄已被识别，并启用「模拟 Xbox 360 手柄」
+4. 正常走菜单 `[2]` 起桩 → `[5]` → `[2]` 启动游戏
+
+**验证是否生效**（PowerShell 直接问 XInput 槽位）：
+
+```powershell
+Add-Type -TypeDefinition @'
+using System;using System.Runtime.InteropServices;
+public class XP{
+ [StructLayout(LayoutKind.Sequential)] public struct G{public ushort b;public byte lt;public byte rt;public short lx;public short ly;public short rx;public short ry;}
+ [StructLayout(LayoutKind.Sequential)] public struct S{public uint p;public G g;}
+ [DllImport("xinput1_4.dll")] public static extern int XInputGetState(int i, ref S s);
+ public static string Scan(){var sb=new System.Text.StringBuilder();
+  for(int i=0;i<4;i++){var s=new S();int rc=XInputGetState(i,ref s);
+   sb.Append("slot"+i+" rc="+rc+(rc==0?" 已连接":" 空")+"\n");}return sb.ToString();}}
+'@
+[XP]::Scan()
+```
+
+`rc=0` 表示该槽位有手柄；`rc=1167`（`ERROR_DEVICE_NOT_CONNECTED`）表示空。
+**只要有一个槽位是 `rc=0`，模拟层就能读到。**
+
+### 中转的代价
+
+中转不是无损的，需要知道：
+
+| 项 | 影响 |
+|---|---|
+| 键位图标 | 显示 Xbox 的 A/B/X/Y，不是 △○✕□ |
+| 触摸板 | 不可用 |
+| 陀螺仪 | 不可用 |
+| HD 震动 / 自适应扳机 | 丢失，只剩普通震动 |
+
+想要原生 PS5 支持（正确图标 + 自适应扳机）需要给模拟层的 `gamepad.c`
+增加 HID 后端，属于上游 [gse_fork](https://github.com/alex47exe/gse_fork) 的改动范围。
+
+### 如果 Xbox 手柄也没反应
+
+按顺序检查：
+
+1. **确认 XInput 能看见它** —— 跑上面那段 PowerShell，看有没有 `rc=0`
+2. **确认配置文件在位** —— `_b\steam_emu\steamclient_mode\steam_settings\` 下应有
+   `controller\controls.txt`（18 条动作）和含 `steam_input=1` 的 `configs.app.ini`
+   （菜单 `[5]` 会自动补，状态栏会显示「手柄: 已启用」）
+3. **确认 CA 一致** —— 菜单 `[4]` 看「CA 一致性」，不一致会 R1152，进不了游戏
+
+> 配置目录是 **`steamclient64.dll` 所在目录**，不是游戏目录。
+> 模拟层用 `get_full_program_path()` 定位配置，loader 不设 `GseAppPath` 时
+> 回退到 DLL 自身所在目录。放游戏目录完全无效。
+
+---
+
 ## 已知边界
 
 | 项 | 状态 |
@@ -559,6 +674,9 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | ForEach-Object { Stop-Proces
 | WebSocket | 本地桩握手 + 心跳；业务帧只记录不回放（客户端不等响应） |
 | 房间协议 | 43 字节自定义二进制，仅在 WS 上做状态上报，未解析语义 |
 | 证书 pinning | 未遇到；若客户端校验内置 CA，需要额外 hook |
+| 手柄（XInput） | 支持。Xbox 手柄即插即用，见上文「手柄支持」 |
+| 手柄（PS5 / NS2） | **不支持直连**，需 ViGEm 转成 XInput，见上文「手柄支持」 |
+| 私人大厅 | 创建私人大厅仍会失败；单人在线不受影响 |
 
 ---
 

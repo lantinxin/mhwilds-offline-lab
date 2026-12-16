@@ -123,6 +123,61 @@
     steamclient 模式的配置放在 steamclient64.dll 旁边
     regular  模式的配置是游戏目录下的 steam_settings\
 
+【手柄支持】
+
+  Xbox 手柄（XOne / Series / 360 / Elite）：直接插上就能用，无需任何设置。
+
+  PS5 DualSense、Switch / NS2 Pro 手柄：**不能直接用**，需要先转成 Xbox 手柄。
+
+  原因：游戏的按键由 Steam Input 提供，而模拟层在 Windows 上只读取
+  XInput（Xbox 手柄协议）。PS5 和 Switch 手柄走的是另一套 HID 接口，
+  模拟层看不到它们。
+
+  解决办法（把非 Xbox 手柄转成虚拟 Xbox 手柄）：
+
+    1) 先装 ViGEm Bus 驱动（装完重启）：
+       https://github.com/nefarius/ViGEmBus/releases
+
+    2) 再按手柄选一个中转软件装上：
+         PS5 DualSense  ->  DualSenseX 或 DS4Windows
+         PS4 DualShock4 ->  DS4Windows
+         Switch/NS2 Pro ->  BetterJoy 或 DS4Windows
+
+    3) 在中转软件里确认手柄已被识别，并打开「模拟 Xbox 手柄」
+
+    4) 正常走菜单 [2] 起桩 -> [5] -> [2] 启动游戏
+
+  怎么确认转成功了：在 PowerShell 里跑下面这段，看有没有槽位是 rc=0。
+  rc=0 表示有手柄，rc=1167 表示该槽位空。只要有一个 rc=0 就行。
+
+    Add-Type -TypeDefinition @'
+    using System;using System.Runtime.InteropServices;
+    public class XP{
+     [StructLayout(LayoutKind.Sequential)] public struct G{public ushort b;public byte lt;public byte rt;public short lx;public short ly;public short rx;public short ry;}
+     [StructLayout(LayoutKind.Sequential)] public struct S{public uint p;public G g;}
+     [DllImport("xinput1_4.dll")] public static extern int XInputGetState(int i, ref S s);
+     public static string Scan(){var sb=new System.Text.StringBuilder();
+      for(int i=0;i<4;i++){var s=new S();int rc=XInputGetState(i,ref s);
+       sb.Append("slot"+i+" rc="+rc+(rc==0?" 已连接":" 空")+"\n");}return sb.ToString();}}
+    '@
+    [XP]::Scan()
+
+  中转的代价（需要知道的取舍）：
+
+    - 游戏里显示的按键图标是 Xbox 的 A/B/X/Y，不是 PS 的三角圆圈叉方块
+    - 触摸板、陀螺仪不可用
+    - HD 震动、自适应扳机丢失，只剩普通震动
+
+  如果你用的是 Xbox 手柄却也没反应，按顺序查三样：
+
+    1) 上面那段 PowerShell 里有没有 rc=0
+    2) 配置文件在不在（菜单 [5] 状态栏会显示「手柄: 已启用」）：
+         _b\steam_emu\steamclient_mode\steam_settings\controller\controls.txt
+         _b\steam_emu\steamclient_mode\steam_settings\configs.app.ini
+       其中 configs.app.ini 必须有 steam_input=1
+    3) 菜单 [4] 看「CA 一致性」，显示不一致会报 R1152，进不去游戏
+
+
 【时间与时区】
 
   菜单 [6] 会把所有时间窗口检查一遍：
