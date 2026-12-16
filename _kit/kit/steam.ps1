@@ -235,11 +235,27 @@ $gameDll  = Join-Path $game "steam_api64.dll"
 $origBak  = Join-Path $game "steam_api64.dll.orig"
 
 # steamclient 模式就绪判断：loader + dll 必须有，ini 可以现生成
-$scHasBinaries = (Test-Path $scLoader) -and (Test-Path $scDll64)
-if ($scHasBinaries -and -not (Test-Path $scIni)) {
-    [void](Initialize-ColdClientIni $game)
+#
+# ⚠ 必须每次现算，不能只在脚本加载时算一次。
+# 真实反馈：用户「复制文件到目录 → 回菜单选 [1] 检查」仍报缺文件，
+# 必须退出脚本重进才正常。原因就是这里把结果缓存进了变量：
+# 脚本一进来就求值一次，之后菜单循环里 [1]/[2] 一直用这个旧值，
+# 用户中途补的文件在本次会话里永远看不到。
+# 所以下面三处一律走 Get-ScState 实时重算。
+function Get-ScState {
+    $hasBinaries = (Test-Path $scLoader) -and (Test-Path $scDll64)
+    if ($hasBinaries -and -not (Test-Path $scIni)) {
+        [void](Initialize-ColdClientIni $game)
+    }
+    return @{
+        HasBinaries = $hasBinaries
+        Ready       = $hasBinaries -and (Test-Path $scIni)
+    }
 }
-$scReady = $scHasBinaries -and (Test-Path $scIni)
+
+$scState      = Get-ScState
+$scHasBinaries = $scState.HasBinaries
+$scReady       = $scState.Ready
 
 # 部署 steam_settings（手柄映射）—— 缺失则自动补，已存在则保留
 $ssOk = $false
@@ -311,8 +327,13 @@ while ($stayInMenu) {
     switch ($sel) {
         "1" {
             Write-Head "steamclient 模式检查"
-            if (-not $scHasBinaries) {
+            # 现算，不看脚本加载时的旧值：用户可能刚把文件复制进来
+            $scState = Get-ScState
+            if (-not $scState.HasBinaries) {
                 Write-Err2 "缺文件，见上方清单与复制命令。"
+                Write-Info  ("  复查时间: " + (Get-Date -Format "HH:mm:ss") + "（每次检查都会重新扫描目录）")
+                Write-Info  "  如果刚刚才复制完，本项仍报缺失，请确认文件确实落在："
+                Write-Info  ("    " + $scDir)
                 continue
             }
             if (-not (Test-Path $scIni)) {
@@ -354,7 +375,9 @@ while ($stayInMenu) {
             Write-Info "检查完毕，可继续在本菜单操作（选 [2] 启动游戏，选 [0] 返回主菜单）。"
         }
         "2" {
-            if (-not $scReady) { Write-Err2 "steamclient 模式缺文件，先选 [1] 查看清单。"; continue }
+            # 同样现算：不能因为脚本加载时缺文件就一直拒绝启动
+            $scState = Get-ScState
+            if (-not $scState.Ready) { Write-Err2 "steamclient 模式缺文件，先选 [1] 查看清单。"; continue }
             if (Test-GameRunning) { Write-Err2 "游戏已在运行。"; continue }
             if (-not (Test-StubRunning)) {
                 Write-Warn2 "桩没在运行，游戏会连不上服务器。建议先回主菜单选 [2] 起桩。"
