@@ -250,6 +250,67 @@ function Get-CaStores {
     return $out
 }
 
+# 读取磁盘上的根 CA 证书（_b\certs\ca\rootCA.crt）
+# 返回 X509Certificate2 或 $null
+function Get-DiskCa {
+    $p = Join-Path (Get-KitPaths).Certs "ca\rootCA.crt"
+    if (-not (Test-Path $p)) { return $null }
+    try {
+        return New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($p)
+    } catch {
+        return $null
+    }
+}
+
+# 列出信任库中所有「本工具签发的」根 CA 指纹（可能有多张，来自不同目录的旧安装）
+# 返回 @{ Store=..; Thumbprint=..; NotAfter=.. } 数组
+function Get-TrustedCaList {
+    $out = @()
+    foreach ($loc in @("CurrentUser", "LocalMachine")) {
+        $list = Get-ChildItem ("Cert:\" + $loc + "\Root") -ErrorAction SilentlyContinue |
+                Where-Object { $_.Subject -like "*MHWilds Beta Offline*" }
+        foreach ($c in $list) {
+            $out += [PSCustomObject]@{
+                Store      = $loc
+                Thumbprint = $c.Thumbprint
+                NotAfter   = $c.NotAfter
+            }
+        }
+    }
+    return $out
+}
+
+# CA 一致性检查：磁盘 CA 与信任库 CA 必须是同一张，否则客户端 TLS 校验失败 -> R1152
+#
+# 背景：本工具在不同目录各自生成一套 CA（工作区、test\、历史测试\ …）。
+# 桩用「当前目录」的 CA 签叶子证书，但信任库可能残留别处的旧 CA，
+# 或当前目录的 CA 从未装过。两种情况下都会出现「握手成功但不发请求」的
+# R1152，现象与证书 SAN 缺失完全一样，极难辨认。
+#
+# 返回 @{
+#   Status = 'ok' | 'missing' | 'mismatch' | 'nocert'
+#   Disk   = 磁盘 CA 指纹（无则为 $null）
+#   Trusted= 信任库中的 CA 指纹数组
+# }
+function Get-CaConsistency {
+    $disk = Get-DiskCa
+    if (-not $disk) {
+        return @{ Status = 'nocert'; Disk = $null; Trusted = @() }
+    }
+
+    $trusted = Get-TrustedCaList
+    $diskTp  = $disk.Thumbprint
+    $tps     = @($trusted | ForEach-Object { $_.Thumbprint } | Select-Object -Unique)
+
+    if ($tps.Count -eq 0) {
+        return @{ Status = 'missing'; Disk = $diskTp; Trusted = @() }
+    }
+    if ($tps.Count -eq 1 -and $tps[0] -eq $diskTp) {
+        return @{ Status = 'ok'; Disk = $diskTp; Trusted = $tps }
+    }
+    return @{ Status = 'mismatch'; Disk = $diskTp; Trusted = $tps }
+}
+
 function Test-GameRunning {
     return [bool](Get-Process MonsterHunterWilds -ErrorAction SilentlyContinue)
 }
