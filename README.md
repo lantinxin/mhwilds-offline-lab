@@ -664,6 +664,33 @@ public class XP{
 > 模拟层用 `get_full_program_path()` 定位配置，loader 不设 `GseAppPath` 时
 > 回退到 DLL 自身所在目录。放游戏目录完全无效。
 
+### 地图键和菜单键是反的？（旧版必看）
+
+**v1.0.9 及更早的版本有这个问题**：按 View（左小键）出的是菜单，按 Menu（右小键）出的是地图。
+v1.0.10 起已修正。
+
+原因是 `controller\controls.txt` 里两个动作名写反了。游戏自带的
+`actionManifest\config_controller_xboxone.vdf` 里，`group 0`（`mode = switches`）的实际绑定是：
+
+| vdf 里的输入 | Xbox 实体键 | 绑定的动作 |
+|---|---|---|
+| `button_escape` | View / Back（左） | `CRight` |
+| `button_menu` | Menu / Start（右） | `CLeft` |
+
+所以正确写法是：
+
+```
+CLeft=BACK      # 菜单
+CRight=START    # 地图
+```
+
+**已经装过旧版的话，脚本不会自动覆盖**（`controls.txt` 存在时直接跳过），必须手动改
+`_b\steam_emu\steamclient_mode\steam_settings\controller\controls.txt` 这两行，
+然后重启游戏。
+
+> 另外，`CLeft`/`CRight` 的命名来自 PlayStation 手柄的 Create / Options 键，
+> 与 Xbox 的 View / Menu 是同一个物理位置的对应关系 —— 这也是当初容易写反的原因。
+
 ---
 
 ## 已知边界
@@ -676,6 +703,7 @@ public class XP{
 | 证书 pinning | 未遇到；若客户端校验内置 CA，需要额外 hook |
 | 手柄（XInput） | 支持。Xbox 手柄即插即用，见上文「手柄支持」 |
 | 手柄（PS5 / NS2） | **不支持直连**，需 ViGEm 转成 XInput，见上文「手柄支持」 |
+| 手柄键位 | 18 条动作已对齐游戏 vdf。v1.0.9 及更早地图键/菜单键相反，见「地图键和菜单键是反的？」 |
 | 私人大厅 | 创建私人大厅仍会失败；单人在线不受影响 |
 
 ---
