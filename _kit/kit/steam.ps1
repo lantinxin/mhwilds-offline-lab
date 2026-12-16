@@ -143,6 +143,73 @@ branch_name=public
     return ((Test-Path $dstCtrlFile) -and (Test-Path $dstIni))
 }
 
+# 启动 steamclient_loader_x64.exe，处理 SmartScreen / MOTW 拦截
+#
+# 背景：从 GitHub 下载的 ZIP 解压后，其中的 .exe 会带 Zone.Identifier 备用数据流
+# （Mark of the Web，ZoneId=3 表示来自 Internet）。这种文件被启动时 Windows 会走
+# SmartScreen 校验，未签名程序会被拦下，Start-Process 直接抛出：
+#   "This command cannot be run due to the error: The operation was canceled by the user."
+# 对应 Win32 错误码 ERROR_CANCELLED (1223)。实测可 100% 复现。
+#
+# loader 的清单是 asInvoker（不需要提权），所以这不是 UAC 问题，Unblock 即可。
+# 处理顺序：
+#   1) 先解除 MOTW（Unblock-File），这是根治
+#   2) 仍失败则回退到 cmd /c 启动（cmd 不经过 SmartScreen 的 shell 执行路径）
+#   3) 再失败则给出可操作的手动指引
+function Start-ScLoader {
+    if (-not (Test-Path $scLoader)) {
+        Write-Err2 ("找不到 loader: " + $scLoader)
+        return $false
+    }
+
+    # 1) 解除 Mark of the Web。Unblock-File 对无 MOTW 的文件是无害的。
+    $unblocked = $false
+    try {
+        $hasMotw = $null -ne (Get-Item $scLoader -Stream Zone.Identifier -ErrorAction SilentlyContinue)
+        if ($hasMotw) {
+            Unblock-File -Path $scLoader -ErrorAction Stop
+            Write-Ok "已解除 loader 的网络来源标记（SmartScreen 拦截原因）"
+            $unblocked = $true
+        }
+    } catch {
+        Write-Warn2 "解除网络来源标记失败，将尝试回退启动方式。"
+    }
+
+    # 2) 正常启动
+    try {
+        Start-Process $scLoader -WorkingDirectory $scDir -ErrorAction Stop
+        return $true
+    } catch {
+        $msg = $_.Exception.Message
+        Write-Warn2 ("直接启动失败：" + $msg)
+
+        # 3) 回退：经 cmd 启动。cmd 的 CreateProcess 路径不触发 SmartScreen 拦截。
+        try {
+            Start-Process -FilePath "cmd.exe" `
+                          -ArgumentList ("/c `"" + $scLoader + "`"") `
+                          -WorkingDirectory $scDir -ErrorAction Stop
+            Write-Ok "已通过 cmd 回退方式启动"
+            return $true
+        } catch {
+            Write-Err2 ("回退启动也失败：" + $_.Exception.Message)
+        }
+    }
+
+    # 4) 都失败时给出可操作指引，而不是只抛一个英文错误
+    Write-Info ""
+    Write-Warn2 "可能是 Windows SmartScreen 拦截了未签名的 loader。请手动处理其一："
+    Write-Info  ("  1) 解除标记后重试：")
+    Write-Info  ("     Unblock-File '" + $scLoader + "'")
+    Write-Info  ("  2) 资源管理器里右键 loader -> 属性 -> 勾选「解除锁定」-> 确定")
+    Write-Info  ("  3) 直接双击运行：")
+    Write-Info  ("     " + $scLoader)
+    Write-Info  ("     （工作目录必须是 " + $scDir + "）")
+    if ($unblocked) {
+        Write-Info "  已解除过标记仍失败，可能是杀毒软件拦截，请查看其隔离记录。"
+    }
+    return $false
+}
+
 if ($InitOnly) {
     Write-Head "生成 steamclient 配置"
     $game = Get-GameDir -Override $GameDir -Interactive
@@ -295,10 +362,13 @@ while ($stayInMenu) {
                 if ($yn -ne "y") { continue }
             }
             # 用 loader 启动，工作目录必须是 loader 所在目录（它按相对路径找 dll 和 ini）
-            Start-Process $scLoader -WorkingDirectory $scDir
-            Write-Ok "已通过 steamclient 模式启动游戏"
-            Write-Info "注意：steamclient 模式下不要替换游戏的 steam_api64.dll。"
-            Write-Info "验证桩是否收到流量：_b\logs\stub_YYYYMMDD.log 里应出现 RAW / HIT 行。"
+            if (Start-ScLoader) {
+                Write-Ok "已通过 steamclient 模式启动游戏"
+                Write-Info "注意：steamclient 模式下不要替换游戏的 steam_api64.dll。"
+                Write-Info "验证桩是否收到流量：_b\logs\stub_YYYYMMDD.log 里应出现 RAW / HIT 行。"
+            } else {
+                Write-Err2 "启动失败，请按上方提示处理。"
+            }
         }
         "3" {
             if (Test-GameRunning) { Write-Err2 "请先完全退出游戏"; continue }
