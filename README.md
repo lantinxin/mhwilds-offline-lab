@@ -714,3 +714,22 @@ CRight=START    # 地图
 - [Goldberg Steam Emulator](https://github.com/alex47exe/gse_fork) — Steam API 模拟
   （本项目用其 **steamclient 注入模式**，不替换游戏原版 `steam_api64.dll`）
 - 协议结构来自对客户端二进制与 OBT 期间流量的分析
+
+---
+
+## 许可证
+
+本项目采用 **MIT License**，见 [LICENSE](LICENSE)。
+
+它基于 [OranImp/mhwilds-offline-lab](https://github.com/OranImp/mhwilds-offline-lab) 修改而来，
+上游同样以 MIT 发布，原始版权声明 `Copyright (c) 2026 OranImp` 已在 `LICENSE` 中保留。
+
+> **注意：MIT 只覆盖本仓库里的代码与文档。**
+> 下列内容**不随本仓库分发**，其权利归各自所有者，使用前请自行确认：
+>
+> - `steamclient64.dll` / `steam_api64.dll` 等 Steam 客户端二进制（Valve 专有）
+> - Goldberg / gse_fork 模拟层二进制（上游分发条款以其仓库为准）
+> - 《怪物猎人：荒野》的游戏数据、`actionManifest` 与存档
+>
+> 仓库的 `.gitignore` 已排除私钥、抓包、日志与模拟层二进制，避免误提交。
+

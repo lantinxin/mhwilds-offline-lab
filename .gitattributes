@@ -44,3 +44,5 @@
 *.bin  binary
 *.png  binary
 *.jpg  binary
+# ---- 许可证：纯文本，统一 LF（各平台通用惯例）----
+LICENSE text eol=lf
