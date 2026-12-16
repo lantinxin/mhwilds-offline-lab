@@ -146,6 +146,310 @@ def build_body(spec, ctype="application/msgpack"):
     return msgpack.packb(spec, use_bin_type=True)
 
 
+# ---------------------------------------------------------------------------
+# 多语言支持（zh-hans / zh-hant / en / ja / ...）
+#
+# 背景：游戏在 /v1/consent/*、/consents/* 的路径里带语言段。routes.json 里只
+# 录了简体中文（zh-hans）那一份，一旦用户选繁体中文或其他语言，客户端请求的
+# 就变成 /v1/consent/countries/zh-hant、/consents/EAR-BX-WW/analysis/1/zh-hant.json
+# 这类路径 —— 精确路由全部匹配不上，最后落到 127.1.33.7 的通配 * 规则，
+# 拿到 2 字节的 {}，客户端解析失败，卡在语言选择界面。
+#
+# 这里不再为每种语言各写一份路由，而是做两件事：
+#   1) 路由匹配时把语言段归一成 zh-hans（语言无关匹配）
+#   2) 返回响应时按请求语言重写语言相关字段（语言本地化）
+# 这样新增语言不需要改 routes.json。
+# ---------------------------------------------------------------------------
+BASE_LANG = "zh-hans"
+
+# 游戏 exe 里声明的语言后缀（en / pt-br / zh-hant / zh-hans / ar / es-419 ...）
+# 长的放前面，避免 zh-hans 被 zh 之类的前缀先匹配走。
+LANG_TOKENS = [
+    "zh-hans", "zh-hant", "es-419", "pt-br",
+    "en", "ja", "fr", "it", "de", "es", "ru", "pl", "ko", "ar",
+]
+
+_LANG_RE = {t: re.compile(r"(?<=/)" + re.escape(t) + r"(?=/|\.json|$)") for t in LANG_TOKENS}
+
+# 语言段之外还可能变化的部分：国家代码段（/documents/EAR-BX-WW/CN/zh-hans/over
+# 与 /documents/EAR-BX-WW/zh-hans/over 两种形态游戏都用过）。
+# 匹配不上时按这些「形状」回落到已知的规范路径。
+CONSENT_SHAPES = [
+    (re.compile(r"^/v1/consent/countries/[a-z]{2,3}(?:-[a-z0-9]{2,4})?$"),
+     "/v1/consent/countries/zh-hans"),
+    (re.compile(r"^/v1/consent/documents/[^/]+/(?:[A-Za-z]{2,3}/)?"
+                r"[a-z]{2,3}(?:-[a-z0-9]{2,4})?/over$"),
+     "/v1/consent/documents/EAR-BX-WW/zh-hans/over"),
+    (re.compile(r"^/consents/[^/]+/analysis/\d+/[a-z]{2,3}(?:-[a-z0-9]{2,4})?\.json$"),
+     "/consents/EAR-BX-WW/analysis/1/zh-hans.json"),
+]
+
+# 最近一次请求里的语言（/v1/consent/restrictions/ 这类路径不带语言段，
+# 用它来推断当前语言）。失败时回落到 zh-hans。
+LAST_LANG = {"v": None}
+
+
+def path_lang(path):
+    """取出路径里的语言段（如 zh-hant）；没有就返回 None。"""
+    for t in LANG_TOKENS:
+        if _LANG_RE[t].search(path):
+            return t
+    return None
+
+
+def lang_normalized(path):
+    """把路径里的语言段换成 BASE_LANG，用于语言无关的路由匹配。"""
+    lang = path_lang(path)
+    if not lang or lang == BASE_LANG:
+        return path
+    return _LANG_RE[lang].sub(BASE_LANG, path)
+
+
+def _swap_lang_in_url(url, lang):
+    """把 content_url 里的语言段换成请求语言。"""
+    old = path_lang(url)
+    if not old or old == lang:
+        return url
+    return _LANG_RE[old].sub(lang, url)
+
+
+# 各语言的协议文案。缺语言时回落 zh-hans。
+# title_name 是游戏名，各语言保持一致。
+CONSENT_TEXT = {
+    "zh-hans": {
+        "title": "数据分析许可",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test 数据分析许可\n\n"
+            "本测试为离线环境运行，不收集任何个人数据。\n"
+            "所有游戏数据仅保存在本机，不会上传至任何服务器。\n\n"
+            "继续游戏即表示您已阅读并同意上述说明。\n"
+        ),
+        "countries": {"CN": "中国", "HK": "中国香港", "TW": "中国台湾",
+                      "JP": "日本", "US": "美国"},
+    },
+    "zh-hant": {
+        "title": "資料分析許可",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test 資料分析許可\n\n"
+            "本測試於離線環境執行，不蒐集任何個人資料。\n"
+            "所有遊戲資料僅儲存於本機，不會上傳至任何伺服器。\n\n"
+            "繼續遊戲即表示您已閱讀並同意上述說明。\n"
+        ),
+        "countries": {"CN": "中國", "HK": "中國香港", "TW": "中國台灣",
+                      "JP": "日本", "US": "美國"},
+    },
+    "en": {
+        "title": "Data Analysis Consent",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Data Analysis Consent\n\n"
+            "This test runs in an offline environment and collects no personal data.\n"
+            "All game data stays on this machine and is never uploaded to any server.\n\n"
+            "Continuing the game means you have read and accept the above.\n"
+        ),
+        "countries": {"CN": "China", "HK": "Hong Kong SAR", "TW": "Taiwan SAR",
+                      "JP": "Japan", "US": "United States"},
+    },
+    "ja": {
+        "title": "データ分析許諾",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test データ分析許諾\n\n"
+            "本テストはオフライン環境で動作し、個人情報を収集しません。\n"
+            "ゲームデータは本機にのみ保存され、サーバーへ送信されません。\n\n"
+            "ゲームを続行すると、上記に同意したものとみなされます。\n"
+        ),
+        "countries": {"CN": "中国", "HK": "中国香港", "TW": "中国台湾",
+                      "JP": "日本", "US": "アメリカ合衆国"},
+    },
+    "fr": {
+        "title": "Consentement à l'analyse des données",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Consentement à l'analyse des données\n\n"
+            "Ce test fonctionne hors ligne et ne collecte aucune donnée personnelle.\n"
+            "Toutes les données de jeu restent sur cette machine et ne sont jamais envoyées.\n\n"
+            "Continuer le jeu vaut acceptation de ce qui précède.\n"
+        ),
+        "countries": {"CN": "Chine", "HK": "Hong Kong (RAS)", "TW": "Taïwan (RAS)",
+                      "JP": "Japon", "US": "États-Unis"},
+    },
+    "it": {
+        "title": "Consenso all'analisi dei dati",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Consenso all'analisi dei dati\n\n"
+            "Questo test funziona offline e non raccoglie dati personali.\n"
+            "Tutti i dati di gioco restano su questa macchina e non vengono mai inviati.\n\n"
+            "Continuando il gioco si accettano i termini sopra indicati.\n"
+        ),
+        "countries": {"CN": "Cina", "HK": "Hong Kong (RAS)", "TW": "Taiwan (RAS)",
+                      "JP": "Giappone", "US": "Stati Uniti"},
+    },
+    "de": {
+        "title": "Einwilligung zur Datenanalyse",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Einwilligung zur Datenanalyse\n\n"
+            "Dieser Test läuft offline und erhebt keine personenbezogenen Daten.\n"
+            "Alle Spieldaten bleiben auf diesem Rechner und werden nie hochgeladen.\n\n"
+            "Mit dem Fortsetzen des Spiels gelten die obigen Hinweise als akzeptiert.\n"
+        ),
+        "countries": {"CN": "China", "HK": "Hongkong (SAR)", "TW": "Taiwan (SAR)",
+                      "JP": "Japan", "US": "Vereinigte Staaten"},
+    },
+    "es": {
+        "title": "Consentimiento de análisis de datos",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Consentimiento de análisis de datos\n\n"
+            "Esta prueba se ejecuta sin conexión y no recopila datos personales.\n"
+            "Todos los datos del juego permanecen en este equipo y nunca se suben.\n\n"
+            "Continuar el juego implica aceptar lo anterior.\n"
+        ),
+        "countries": {"CN": "China", "HK": "Hong Kong (RAE)", "TW": "Taiwán (RAE)",
+                      "JP": "Japón", "US": "Estados Unidos"},
+    },
+    "es-419": {
+        "title": "Consentimiento de análisis de datos",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Consentimiento de análisis de datos\n\n"
+            "Esta prueba se ejecuta sin conexión y no recopila datos personales.\n"
+            "Todos los datos del juego permanecen en este equipo y nunca se suben.\n\n"
+            "Continuar el juego implica aceptar lo anterior.\n"
+        ),
+        "countries": {"CN": "China", "HK": "Hong Kong (RAE)", "TW": "Taiwán (RAE)",
+                      "JP": "Japón", "US": "Estados Unidos"},
+    },
+    "pt-br": {
+        "title": "Consentimento de análise de dados",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Consentimento de análise de dados\n\n"
+            "Este teste é executado offline e não coleta dados pessoais.\n"
+            "Todos os dados do jogo ficam nesta máquina e nunca são enviados.\n\n"
+            "Continuar o jogo significa aceitar os termos acima.\n"
+        ),
+        "countries": {"CN": "China", "HK": "Hong Kong (RAE)", "TW": "Taiwan (RAE)",
+                      "JP": "Japão", "US": "Estados Unidos"},
+    },
+    "ru": {
+        "title": "Согласие на анализ данных",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Согласие на анализ данных\n\n"
+            "Тест работает в автономном режиме и не собирает персональные данные.\n"
+            "Все игровые данные остаются на этом компьютере и никуда не отправляются.\n\n"
+            "Продолжая игру, вы принимаете указанные условия.\n"
+        ),
+        "countries": {"CN": "Китай", "HK": "Гонконг (САР)", "TW": "Тайвань (САР)",
+                      "JP": "Япония", "US": "США"},
+    },
+    "pl": {
+        "title": "Zgoda na analizę danych",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - Zgoda na analizę danych\n\n"
+            "Ten test działa offline i nie zbiera danych osobowych.\n"
+            "Wszystkie dane gry pozostają na tym komputerze i nie są nigdzie wysyłane.\n\n"
+            "Kontynuowanie gry oznacza akceptację powyższych zasad.\n"
+        ),
+        "countries": {"CN": "Chiny", "HK": "Hongkong (SAR)", "TW": "Tajwan (SAR)",
+                      "JP": "Japonia", "US": "Stany Zjednoczone"},
+    },
+    "ko": {
+        "title": "데이터 분석 동의",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test 데이터 분석 동의\n\n"
+            "본 테스트는 오프라인 환경에서 실행되며 개인 정보를 수집하지 않습니다.\n"
+            "모든 게임 데이터는 이 컴퓨터에만 저장되며 서버로 전송되지 않습니다.\n\n"
+            "게임을 계속하면 위 내용에 동의한 것으로 간주됩니다.\n"
+        ),
+        "countries": {"CN": "중국", "HK": "중국 홍콩", "TW": "중국 대만",
+                      "JP": "일본", "US": "미국"},
+    },
+    "ar": {
+        "title": "الموافقة على تحليل البيانات",
+        "body": (
+            "Monster Hunter Wilds: Ascendance Beta test - الموافقة على تحليل البيانات\n\n"
+            "يعمل هذا الاختبار دون اتصال ولا يجمع أي بيانات شخصية.\n"
+            "تبقى جميع بيانات اللعبة على هذا الجهاز ولا تُرفع إلى أي خادم.\n\n"
+            "متابعة اللعبة تعني الموافقة على ما ورد أعلاه.\n"
+        ),
+        "countries": {"CN": "الصين", "HK": "هونغ كونغ", "TW": "تايوان",
+                      "JP": "اليابان", "US": "الولايات المتحدة"},
+    },
+}
+
+CONSENT_TITLE_NAME = "Monster Hunter Wilds: Ascendance Beta test"
+
+
+def apply_language(path, lang, body, ctype):
+    """按请求语言重写响应体里的语言相关字段（只处理 JSON 响应）。
+
+    不认识的响应形状原样返回，避免误改。
+    """
+    if not lang or lang == BASE_LANG:
+        return body
+    if not (ctype or "").startswith("application/json"):
+        return body
+    try:
+        obj = json.loads(body.decode("utf-8"))
+    except Exception:
+        return body
+    if not isinstance(obj, dict):
+        return body
+
+    text = CONSENT_TEXT.get(lang) or CONSENT_TEXT.get(BASE_LANG)
+    changed = False
+
+    if "language" in obj:
+        obj["language"] = lang
+        changed = True
+
+    # /consents/<title>/analysis/<ver>/<lang>.json —— 协议正文
+    if "consent_type" in obj and "body" in obj:
+        obj["title"] = text["title"]
+        obj["body"] = text["body"]
+        changed = True
+
+    # /v1/consent/documents/.../over —— 协议清单
+    docs = obj.get("documents")
+    if isinstance(docs, list):
+        for d in docs:
+            if isinstance(d, dict) and isinstance(d.get("content_url"), str):
+                d["content_url"] = _swap_lang_in_url(d["content_url"], lang)
+        if "title_name" in obj:
+            obj["title_name"] = CONSENT_TITLE_NAME
+        changed = True
+
+    # /v1/consent/countries/<lang> —— 国家/地区列表
+    countries = obj.get("countries")
+    if isinstance(countries, list):
+        for c in countries:
+            if not isinstance(c, dict):
+                continue
+            code = c.get("country_code") or c.get("code")
+            name = text["countries"].get(code)
+            if name:
+                if "country_name" in c:
+                    c["country_name"] = name
+                if "name" in c:
+                    c["name"] = name
+        changed = True
+
+    if not changed:
+        return body
+    return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+
+def build_route_body(route, path):
+    """按请求语言生成响应体。
+
+    语言优先取路径里的语言段；/v1/consent/restrictions/ 这类不带语言段的
+    接口沿用最近一次带语言段的请求（LAST_LANG），保证整条流程语言一致。
+    """
+    ctype = route.get("content_type", "application/msgpack")
+    body = build_body(route.get("body", {}), ctype)
+    lang = path_lang(path)
+    if lang:
+        LAST_LANG["v"] = lang
+    else:
+        lang = LAST_LANG["v"]
+    return apply_language(path, lang, body, ctype)
+
+
 def _match_in_host(h, method, path, exact_only=False):
     """在单个 host 的路由子树里按「精确路径 → 去查询串 → 通配 *」查找。
 
@@ -170,35 +474,53 @@ def find_route(host, method, path):
     routes = load_routes()
     h = routes.get(host)
 
+    # 路径候选：原路径 → 语言段归一 → 按路径形状回落到规范路径。
+    # routes.json 只录了 zh-hans，其他语言的请求全靠这一步命中，
+    # 否则会掉到通配 * 上拿到 2 字节 {}（就是「换语言就卡住」的原因）。
+    cands_path = [path]
+    norm = lang_normalized(path)
+    if norm != path:
+        cands_path.append(norm)
+    for pat, canon in CONSENT_SHAPES:
+        if pat.match(norm) and canon not in cands_path:
+            cands_path.append(canon)
+            break
+
     # 1) 本 host 精确路径（不含通配）。
     #    顺序很重要：通配必须放到最后，否则 127.1.33.7 的 * 规则会把
     #    /systems/... 这类本该回退到 hjm 的请求提前吞掉。
     if isinstance(h, dict):
-        hit = _match_in_host(h, method, path, exact_only=True)
-        if hit is not None:
-            return hit
+        for p in cands_path:
+            hit = _match_in_host(h, method, p, exact_only=True)
+            if hit is not None:
+                return hit
 
     # 2) 跨 host 回退：只认精确路径，且在全部 host 中必须唯一命中。
     #    通配 * 规则（hjm 的兜底、S3 桶）不参与回退，否则会抢先返回空响应。
-    cands = []
-    for other, sub in routes.items():
-        if other == host:
-            continue
-        r = _match_in_host(sub, method, path, exact_only=True)
-        if r is not None:
-            cands.append((other, r))
+    for p in cands_path:
+        cands = []
+        for other, sub in routes.items():
+            if other == host:
+                continue
+            r = _match_in_host(sub, method, p, exact_only=True)
+            if r is not None:
+                cands.append((other, r))
 
-    if len(cands) == 1:
-        other, r = cands[0]
-        log("ROUTE-FALLBACK  host=%s 无匹配，按路径回退到 %s" % (host, other))
-        return r
+        if len(cands) == 1:
+            other, r = cands[0]
+            if p == path:
+                log("ROUTE-FALLBACK  host=%s 无匹配，按路径回退到 %s" % (host, other))
+            else:
+                log("ROUTE-LANG      host=%s %s 按语言无关匹配到 %s（路由路径 %s）"
+                    % (host, path, other, p))
+            return r
 
-    if len(cands) > 1:
-        # 多个 host 都有这条精确路径：选「有更多精确路由」的那个通常更具体，
-        # 但为避免发错响应，这里仍然拒绝猜测，只记录。
-        log("ROUTE-AMBIGUOUS host=%s path=%s 精确命中 %d 个 host，不猜测：%s"
-            % (host, path, len(cands), ", ".join(c[0] for c in cands)))
-        return None
+        if len(cands) > 1:
+            # 多个 host 都有这条精确路径：选「有更多精确路由」的那个通常更具体，
+            # 但为避免发错响应，这里仍然拒绝猜测，只记录。
+            log("ROUTE-AMBIGUOUS host=%s path=%s 精确命中 %d 个 host，不猜测：%s"
+                % (host, p, len(cands), ", ".join(c[0] for c in cands)))
+            return None
 
     # 3) 最后才回落到本 host 的通配 *。
     #    这一步专门用来吃掉 S3 预签名上传（PUT /hunter-profile/...?X-Amz-...），
@@ -741,7 +1063,7 @@ async def _h2_respond(conn, writer, peer, stream_id, st):
         if route is not None:
             status = int(route.get("status", 200))
             ctype = route.get("content_type", "application/msgpack")
-            resp = build_body(route.get("body", {}), ctype)
+            resp = build_route_body(route, path)
             STATS["hit"] += 1
             matched = "routes"
             log("HIT        %-38s %-6s %s -> %d B" % (host, method, path, len(resp)))
@@ -996,7 +1318,7 @@ async def handle(reader, writer):
                 if route is not None:
                     status = int(route.get("status", 200))
                     ctype = route.get("content_type", "application/msgpack")
-                    resp = build_body(route.get("body", {}), ctype)
+                    resp = build_route_body(route, path)
                     STATS["hit"] += 1
                     matched = "routes"
                 else:
