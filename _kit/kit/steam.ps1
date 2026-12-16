@@ -53,6 +53,96 @@ ResumeByDebugger=0
     return (Test-Path $scIni)
 }
 
+# 部署 steam_settings（含 SteamInput 手柄映射）
+#
+# 为什么必须放在 steamclient64.dll 旁边而不是游戏目录：
+#   gse_fork 的 Local_Storage::get_game_settings_path() = get_program_path() + "steam_settings\"
+#   get_full_program_path() 只认 GseAppPath 环境变量，而 ColdClientLoader 不设置它，
+#   于是回退到 get_full_lib_path()（steamclient64.dll 自身路径）的父目录。
+#   放在游戏目录完全无效 —— 这是手柄失灵的根因。
+#
+# 手柄为什么需要它：
+#   Steam_Controller 构造时 disabled = !enabled && action_handles.empty()
+#   action_handles 来自 steam_settings\controller\*.txt
+#   两者都缺 -> disabled=true -> GetConnectedControllers() 返回 0 -> 手柄完全无响应
+function Initialize-SteamSettings([string]$gameDir) {
+    $dst = Join-Path $scDir "steam_settings"
+    $dstCtrl = Join-Path $dst "controller"
+    $srcTpl = Join-Path $scDir "steam_settings.template"
+
+    if (-not (Test-Path $dstCtrl)) {
+        New-Item -ItemType Directory -Force -Path $dstCtrl | Out-Null
+    }
+
+    # 1) 动作集映射：优先用模板，缺失时用内置内容兜底
+    $dstCtrlFile = Join-Path $dstCtrl "controls.txt"
+    if (Test-Path $dstCtrlFile) {
+        Write-Info "  controller\controls.txt 已存在，保留不覆盖"
+    } else {
+        $srcCtrlFile = Join-Path $srcTpl "controller\controls.txt"
+        if (Test-Path $srcCtrlFile) {
+            Copy-Item $srcCtrlFile $dstCtrlFile -Force
+        } else {
+            $builtin = @"
+AxisL=LJOY=joystick_move
+AxisR=RJOY=joystick_camera
+AnalogL=LTRIGGER=trigger
+AnalogR=RTRIGGER=trigger
+RDown=A
+RRight=B
+RLeft=X
+RUp=Y
+LUp=DUP
+LDown=DDOWN
+LRight=DRIGHT
+LLeft=DLEFT
+LStickPush=LSTICK
+RStickPush=RSTICK
+LTrigTop=LBUMPER
+RTrigTop=RBUMPER
+CLeft=START
+CRight=BACK
+"@
+            Set-Content -Path $dstCtrlFile -Value $builtin -Encoding UTF8
+        }
+        Write-Ok "  已写入 controller\controls.txt"
+    }
+
+    # 2) configs.app.ini：必须含 steam_input=1
+    $dstIni = Join-Path $dst "configs.app.ini"
+    if (-not (Test-Path $dstIni)) {
+        $srcIni = Join-Path $srcTpl "configs.app.ini"
+        if (Test-Path $srcIni) {
+            Copy-Item $srcIni $dstIni -Force
+        } else {
+            Set-Content -Path $dstIni -Encoding UTF8 -Value @"
+[app::controller]
+steam_input=1
+type=
+
+[app::general]
+is_beta_branch=0
+branch_name=public
+"@
+        }
+        Write-Ok "  已写入 configs.app.ini (steam_input=1)"
+    } elseif (-not (Select-String -Path $dstIni -Pattern '^\s*steam_input\s*=\s*1' -Quiet)) {
+        Write-Warn2 "  configs.app.ini 存在但未启用 steam_input=1，手柄会失灵"
+        Write-Info  ("  请手动在该文件 [app::controller] 段加入: steam_input=1")
+    } else {
+        Write-Info "  configs.app.ini 已启用 steam_input，保留不覆盖"
+    }
+
+    # 3) steam_appid.txt（loader 从这里读 AppId）
+    $appidFile = Join-Path $dst "steam_appid.txt"
+    if (-not (Test-Path $appidFile)) {
+        Set-Content -Path $appidFile -Value "3065170" -NoNewline -Encoding ASCII
+        Write-Ok "  已写入 steam_appid.txt"
+    }
+
+    return ((Test-Path $dstCtrlFile) -and (Test-Path $dstIni))
+}
+
 if ($InitOnly) {
     Write-Head "生成 steamclient 配置"
     $game = Get-GameDir -Override $GameDir -Interactive
@@ -84,6 +174,10 @@ if ($scHasBinaries -and -not (Test-Path $scIni)) {
 }
 $scReady = $scHasBinaries -and (Test-Path $scIni)
 
+# 部署 steam_settings（手柄映射）—— 缺失则自动补，已存在则保留
+$ssOk = $false
+if ($scHasBinaries) { $ssOk = Initialize-SteamSettings $game }
+
 # regular 模式是否已安装（manifest 存在 = 替换过 DLL）
 $regInstalled = Test-Path $manifest
 
@@ -91,6 +185,7 @@ Write-Info ("游戏目录   : " + $game)
 Write-Info ""
 Write-Info ("[推荐] steamclient 模式 : " + $(if ($scReady) { "就绪" } else { "缺文件" }))
 Write-Info ("         目录: " + $scDir)
+Write-Info ("         手柄: " + $(if ($ssOk) { "已启用（SteamInput 映射就绪）" } else { "未就绪，手柄可能失灵" }))
 Write-Info ("[备选] regular 模式     : " + $(if ($regInstalled) { "已安装（DLL 已被替换）" } else { "未安装" }))
 Write-Info ("         载荷: " + $(if (Test-Path $payload) { "就绪" } else { "缺失" }))
 

@@ -1,0 +1,43 @@
+# MHWilds Steam Input action set
+# Auto-derived from the game's own actionManifest/config_controller_xboxone.vdf
+# (preset name "controls" -> this file name; the emu uppercases it to CONTROLS).
+#
+# Format:  ACTION_NAME=BUTTON_NAME          (digital)
+#          ACTION_NAME=ANALOG_NAME=mode     (analog)
+# Mode values: joystick_move | joystick_camera | trigger
+#
+# Valid digital buttons: A B X Y START BACK LSTICK RSTICK LBUMPER RBUMPER
+#   DUP DDOWN DLEFT DRIGHT DLTRIGGER DRTRIGGER
+#   DLJOYUP DLJOYDOWN DLJOYLEFT DLJOYRIGHT DRJOYUP DRJOYDOWN DRJOYLEFT DRJOYRIGHT
+# Valid analog names: LTRIGGER RTRIGGER LJOY RJOY DPAD
+
+# --- analog: sticks and triggers ---
+AxisL=LJOY=joystick_move
+AxisR=RJOY=joystick_camera
+AnalogL=LTRIGGER=trigger
+AnalogR=RTRIGGER=trigger
+
+# --- face buttons (vdf group 1: four_buttons) ---
+RDown=A
+RRight=B
+RLeft=X
+RUp=Y
+
+# --- dpad (vdf group 11) ---
+LUp=DUP
+LDown=DDOWN
+LRight=DRIGHT
+LLeft=DLEFT
+
+# --- stick click (vdf groups 9/10) ---
+LStickPush=LSTICK
+RStickPush=RSTICK
+
+# --- shoulder / start / back (vdf group 0: switches) ---
+LTrigTop=LBUMPER
+RTrigTop=RBUMPER
+CLeft=START
+CRight=BACK
+
+# NOTE: CCenter and TouchPad are declared by the game but have no physical
+# binding in the Xbox controller config, so they are intentionally omitted.
