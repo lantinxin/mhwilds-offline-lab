@@ -36,8 +36,8 @@ RStickPush=RSTICK
 # --- shoulder / start / back (vdf group 0: switches) ---
 LTrigTop=LBUMPER
 RTrigTop=RBUMPER
-CLeft=START
-CRight=BACK
+CLeft=BACK
+CRight=START
 
 # NOTE: CCenter and TouchPad are declared by the game but have no physical
 # binding in the Xbox controller config, so they are intentionally omitted.

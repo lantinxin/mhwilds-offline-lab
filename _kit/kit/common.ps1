@@ -315,6 +315,88 @@ function Test-GameRunning {
     return [bool](Get-Process MonsterHunterWilds -ErrorAction SilentlyContinue)
 }
 
+# ---- 原生程序调用（避开 Windows PowerShell 5.1 的 NativeCommandError 陷阱）----
+#
+# 背景（真实踩坑，2026-12-16 其他用户反馈）：
+#   common.ps1 顶部有 $ErrorActionPreference = "Stop"。在 PowerShell 5.1 下，
+#   只要原生程序往 stderr 写了**任何**内容，5.1 就会把它包装成 ErrorRecord 并
+#   当作终止错误抛出，报错形如：
+#       + CategoryInfo : NotSpecified: (Traceback ...:String) [], RemoteException
+#       + FullyQualifiedErrorId : NativeCommandError
+#   连 `2>$null` / `2>&1 | Out-Null` 都拦不住 —— 因为错误在重定向生效前就产生了。
+#
+#   致命之处在于**它只在失败路径上触发**：依赖齐全时 python 不写 stderr，一切正常；
+#   一旦缺依赖，python 打印 Traceback 到 stderr，脚本当场崩在依赖检查那一行，
+#   用户看到的就是一屏红色 Traceback，根本走不到「正在安装依赖」那一步。
+#   所以开发机上永远测不出来，换台新机器必崩。
+#
+#   修法：调用期间把 $ErrorActionPreference 临时降为 Continue，并用 2>&1 把
+#   stderr 合并进管道转成字符串。这样既拿到输出，又不会抛错。
+#
+# 返回 @{ Output = <string[]>; ExitCode = <int> }
+#
+# $Env 参数用于临时注入环境变量（键=值），调用结束后自动还原。
+# 典型用途：跑 Python 脚本时传 PYTHONIOENCODING=utf-8。
+# 不传的话，Python 在中文 Windows 上会按控制台代码页(GBK)编码输出，
+# 而中文 Windows 控制台又按 GBK 解码 —— 一旦脚本里的中文是 UTF-8 字面量，
+# 回显就是一片乱码。设成 utf-8 后 Python 输出的 UTF-8 字节能被控制台正确显示。
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory=$true)][string]$Exe,
+        [string[]]$Arguments = @(),
+        [hashtable]$Env = @{}
+    )
+
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+
+    # 记录并设置临时环境变量，结束时原样还原
+    $savedEnv = @{}
+    foreach ($k in $Env.Keys) {
+        $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k, 'Process')
+        [Environment]::SetEnvironmentVariable($k, [string]$Env[$k], 'Process')
+    }
+
+    $lines = @()
+    $code = 0
+    try {
+        # 2>&1 必须在 Continue 之下才安全；"$_" 把 ErrorRecord 转成纯字符串
+        $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { [string]$_ })
+        $code = $LASTEXITCODE
+        if ($null -eq $code) { $code = 0 }
+    } catch {
+        # 连进程都起不来（找不到 exe、权限不足等）才会到这里
+        $lines = @([string]$_.Exception.Message)
+        $code = -1
+    } finally {
+        $ErrorActionPreference = $prevEap
+        foreach ($k in $savedEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($k, $savedEnv[$k], 'Process')
+        }
+    }
+
+    return @{ Output = $lines; ExitCode = $code }
+}
+
+# 调用 Python 的统一入口：固定带上 UTF-8 输出编码，避免中文回显乱码
+function Invoke-Python {
+    param(
+        [string[]]$Arguments = @()
+    )
+    return Invoke-Native -Exe "python" -Arguments $Arguments `
+                         -Env @{ "PYTHONIOENCODING" = "utf-8"; "PYTHONUTF8" = "1" }
+}
+
+# 静默执行，只要退出码是否 == 0
+function Test-NativeOk {
+    param(
+        [Parameter(Mandatory=$true)][string]$Exe,
+        [string[]]$Arguments = @()
+    )
+    $r = Invoke-Native -Exe $Exe -Arguments $Arguments
+    return ($r.ExitCode -eq 0)
+}
+
 function Write-Head([string]$text) {
     Write-Host ""
     Write-Host ("=== " + $text + " ===") -ForegroundColor Cyan

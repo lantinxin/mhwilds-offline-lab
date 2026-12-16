@@ -85,10 +85,11 @@ if ($jwtFound -eq 0) { Write-Warn2 "routes 里没找到 rebe_token" }
 # ---------- 3. 响应里的窗口字段 ----------
 Write-Info ""
 Write-Info "[3] 响应体里的时间窗口"
-$dry = python (Join-Path $P.Tools "normalize_time.py") --dry-run 2>&1
+$dryRes = Invoke-Python -Arguments @((Join-Path $P.Tools "normalize_time.py"), "--dry-run")
+$dry = $dryRes.Output
 $summary = $dry | Select-String -Pattern "dry-run|共|已安全化" | Select-Object -Last 1
 if ($summary) { Write-Info ("    " + $summary.Line.Trim()) }
-if ($dry -match "共 0 处") { Write-Ok "没有过期窗口需要处理" }
+if (($dry -join "`n") -match "共 0 处") { Write-Ok "没有过期窗口需要处理" }
 
 # ---------- 4. 桩的 Date 头 ----------
 Write-Info ""
@@ -104,9 +105,11 @@ if (Test-Path $serverPy) {
 if ($Fix) {
     Write-Head "执行修复"
     Write-Info "  1) 安全化时间窗口"
-    python (Join-Path $P.Tools "normalize_time.py") 2>&1 | ForEach-Object { Write-Host ("     " + $_) -ForegroundColor DarkGray }
+    $ntRes = Invoke-Python -Arguments @((Join-Path $P.Tools "normalize_time.py"))
+    $ntRes.Output | ForEach-Object { Write-Host ("     " + $_) -ForegroundColor DarkGray }
     Write-Info "  2) 刷新 JWT"
-    python (Join-Path $P.Tools "refresh_tokens.py") 2>&1 | ForEach-Object { Write-Host ("     " + $_) -ForegroundColor DarkGray }
+    $rtRes = Invoke-Python -Arguments @((Join-Path $P.Tools "refresh_tokens.py"))
+    $rtRes.Output | ForEach-Object { Write-Host ("     " + $_) -ForegroundColor DarkGray }
     Write-Ok "修复完成。若桩正在运行，routes.json 是热重载的，无需重启。"
 } else {
     Write-Head "提示"

@@ -12,22 +12,77 @@ if (-not $py) {
     Write-Err2 "找不到 python。请先安装 Python 3.11+ 并加入 PATH。"
     return
 }
-$ver = (python -c "import sys;print('%d.%d'%sys.version_info[:2])" 2>$null)
+
+# 注意：这里一律走 Invoke-Native，不要直接 `python ... 2>$null`。
+# 5.1 下原生程序的 stderr 会被当成终止错误抛出（详见 common.ps1 里 Invoke-Native 的注释），
+# 而依赖缺失时 python 恰好会往 stderr 打 Traceback —— 正是最需要正常处理的那种情况。
+$verRes = Invoke-Python -Arguments @("-c", "import sys;print('%d.%d'%sys.version_info[:2])")
+$ver = ($verRes.Output | Where-Object { $_ -match '^\d+\.\d+$' } | Select-Object -First 1)
+if (-not $ver) { $ver = "未知" }
 Write-Ok ("Python " + $ver + "  " + $py.Source)
 
-$depsOk = (python -c "import msgpack, h2, cryptography;print('ok')" 2>$null) -eq "ok"
+$importProbe = @("-c", "import msgpack, h2, cryptography;print('ok')")
+$depsOk = Test-NativeOk -Exe "python" -Arguments $importProbe
+
 if (-not $depsOk) {
     Write-Warn2 "缺少依赖（msgpack / h2 / cryptography），尝试安装 ..."
-    python -m pip install --quiet msgpack h2 cryptography 2>&1 | Out-Null
-    $depsOk = (python -c "import msgpack, h2, cryptography;print('ok')" 2>$null) -eq "ok"
+
+    # 依次尝试：官方源 -> 阿里云 -> 腾讯云 -> 清华。
+    # 换镜像不是"可选优化"：pip 默认走 pypi.org，国内经常连不上或超时，
+    # 用户看到的往往就是一句 timeout 然后放弃。
+    # 实测（2026-12-16）：阿里云与腾讯云稳定可用；清华源在本机网络下返回 403，
+    # 所以排在最后，仅作兜底。
+    $pipSources = @(
+        @{ Name = "官方源";    Args = @() },
+        @{ Name = "阿里云镜像"; Args = @("-i", "https://mirrors.aliyun.com/pypi/simple/") },
+        @{ Name = "腾讯云镜像"; Args = @("-i", "https://mirrors.cloud.tencent.com/pypi/simple") },
+        @{ Name = "清华镜像";   Args = @("-i", "https://pypi.tuna.tsinghua.edu.cn/simple") }
+    )
+
+    foreach ($src in $pipSources) {
+        Write-Info ("  尝试 " + $src.Name + " ...")
+        $pipArgs = @("-m", "pip", "install", "--disable-pip-version-check",
+                     "--timeout", "20", "msgpack", "h2", "cryptography") + $src.Args
+        $pipRes = Invoke-Native -Exe "python" -Arguments $pipArgs
+
+        if (Test-NativeOk -Exe "python" -Arguments $importProbe) {
+            $depsOk = $true
+            Write-Ok ("  依赖已通过 " + $src.Name + " 安装完成")
+            break
+        }
+
+        # 失败时只回显最后几行，避免刷屏；把完整原因留给用户判断
+        $tail = $pipRes.Output | Where-Object { $_.Trim() } | Select-Object -Last 3
+        if ($tail) {
+            $tail | ForEach-Object { Write-Host ("      " + $_) -ForegroundColor DarkGray }
+        }
+        Write-Warn2 ("  " + $src.Name + " 未成功（退出码 " + $pipRes.ExitCode + "）")
+    }
 }
-if ($depsOk) { Write-Ok "Python 依赖就绪（msgpack, h2, cryptography）" } else { Write-Err2 "依赖安装失败；桩至少需要 msgpack，签发证书需要 cryptography" }
+
+if ($depsOk) {
+    Write-Ok "Python 依赖就绪（msgpack, h2, cryptography）"
+} else {
+    Write-Err2 "依赖安装失败；桩至少需要 msgpack，签发证书需要 cryptography"
+    Write-Info ""
+    Write-Info "  可以手动安装后重新运行本菜单："
+    Write-Info "    python -m pip install msgpack h2 cryptography"
+    Write-Info "  网络受限时改用镜像（阿里云，实测可用）："
+    Write-Info "    python -m pip install -i https://mirrors.aliyun.com/pypi/simple/ msgpack h2 cryptography"
+    Write-Info ""
+    Write-Warn2 "继续执行会在「生成证书」一步失败。建议先解决依赖再往下走。"
+    return
+}
 
 # ---- 2. 证书 ----
 Write-Info "[2/4] 生成/复用证书"
 $mk = Join-Path $P.Certs "make_certs.py"
 if (-not (Test-Path $mk)) { Write-Err2 ("缺少 " + $mk); return }
-python $mk 2>&1 | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
+$mkRes = Invoke-Python -Arguments @($mk)
+$mkRes.Output | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
+if ($mkRes.ExitCode -ne 0) {
+    Write-Warn2 ("证书脚本退出码 " + $mkRes.ExitCode + "，下面检查产物是否仍然齐全")
+}
 
 $defCrt = Join-Path $P.Certs "leaf\_default.crt"
 $defKey = Join-Path $P.Certs "leaf\_default.key"
@@ -43,9 +98,15 @@ $caPath = Join-Path $P.Certs "ca\rootCA.crt"
 if (Test-CaInstalled) {
     Write-Ok "根证书已在信任列表"
 } elseif (Test-Path $caPath) {
-    certutil -addstore -user Root $caPath 2>&1 | Out-Null
+    # certutil 成功时也会往 stderr 写提示，5.1 下同样会炸，必须走 Invoke-Native
+    $cuRes = Invoke-Native -Exe "certutil" -Arguments @("-addstore", "-user", "Root", $caPath)
     if (Test-CaInstalled) { Write-Ok "已安装根证书" }
-    else { Write-Err2 "安装失败，请手动运行 install_ca.ps1" }
+    else {
+        Write-Err2 "安装失败，请手动运行 install_ca.ps1"
+        $cuRes.Output | Where-Object { $_.Trim() } | Select-Object -Last 3 | ForEach-Object {
+            Write-Host ("      " + $_) -ForegroundColor DarkGray
+        }
+    }
 } else { Write-Err2 ("找不到 " + $caPath) }
 
 # ---- 4. hosts（需要管理员）----

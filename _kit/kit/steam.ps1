@@ -100,8 +100,8 @@ LStickPush=LSTICK
 RStickPush=RSTICK
 LTrigTop=LBUMPER
 RTrigTop=RBUMPER
-CLeft=START
-CRight=BACK
+CLeft=BACK
+CRight=START
 "@
             Set-Content -Path $dstCtrlFile -Value $builtin -Encoding UTF8
         }
