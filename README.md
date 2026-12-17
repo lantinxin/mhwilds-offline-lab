@@ -5,6 +5,22 @@
 
 > 面向存档保存与协议研究。不包含游戏本体、不绕过 DRM、不分发任何 Capcom 资源。
 
+> ### 📌 来源声明
+>
+> 本项目**源自** [**OranImp/mhwilds-offline-lab**](https://github.com/OranImp/mhwilds-offline-lab)
+> （作者：OranImp），以其 MIT 许可为基础继续开发。
+>
+> 上游仓库已停止维护，本项目在此基础上做了大量修复与扩展（R1152 根因修复、HTTP/2 支持、
+> 路由回退、手柄支持、多语言支持等）。原始版权声明 `Copyright (c) 2026 OranImp`
+> 已按 MIT 要求在 [LICENSE](LICENSE) 中完整保留。
+>
+> 如果你要引用或二次分发本项目，请**同时注明上游来源**：
+>
+> ```
+> 基于 OranImp/mhwilds-offline-lab (MIT) 修改
+> https://github.com/OranImp/mhwilds-offline-lab
+> ```
+
 ---
 
 ## ✅ 当前状态（2026-12-15）
@@ -721,8 +737,20 @@ CRight=START    # 地图
 
 本项目采用 **MIT License**，见 [LICENSE](LICENSE)。
 
-它基于 [OranImp/mhwilds-offline-lab](https://github.com/OranImp/mhwilds-offline-lab) 修改而来，
-上游同样以 MIT 发布，原始版权声明 `Copyright (c) 2026 OranImp` 已在 `LICENSE` 中保留。
+它**源自** [OranImp/mhwilds-offline-lab](https://github.com/OranImp/mhwilds-offline-lab)
+（作者：OranImp），上游同样以 MIT 发布。
+
+> **关于来源与 fork 关系**
+>
+> 本项目最初以 GitHub fork 形式创建，**已于 2026-12-17 脱离 fork 网络**（Leave fork network），
+> 成为独立仓库 —— 原因是上游作者明确表示原仓库不再维护。因此 GitHub 页面**不再显示**
+> 「Forked from …」标记，**来源信息只在本 README 与 `LICENSE` 中保留**。
+>
+> 脱离 fork 只影响 GitHub 上的派生关系，**不改变任何许可义务**：MIT 要求保留的版权声明
+> `Copyright (c) 2026 OranImp` 仍在 `LICENSE` 中，上游链接仍在本文档中。
+>
+> 上游的历史贡献（最初的桩框架、路由录制思路、协议分析起点）是本项目得以存在的前提，
+> 在此一并致谢。
 
 > **注意：MIT 只覆盖本仓库里的代码与文档。**
 > 下列内容**不随本仓库分发**，其权利归各自所有者，使用前请自行确认：
