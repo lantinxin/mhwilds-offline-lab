@@ -7,14 +7,33 @@
   双击本目录下的 Start.cmd，跟着菜单走：
 
     [1] 一键安装     生成证书、信任 CA、重定向 hosts
-    [2] 启动         起桩并启动游戏
+    [2] 起桩         只启动本地服务桩，不启动游戏
     [3] 停止         关闭桩
     [4] 状态检查     桩 / hosts / CA / 进程
-    [5] Steam 伪装   安装或移除 Goldberg 模拟层
+    [5] Steam 伪装   子菜单：校验 -> 同步游戏目录 -> 启动游戏
     [6] 时间与 OBT   忽略时区与期限
-    [7] 卸载         移除 hosts / CA
+    [7] 卸载         移除 hosts / CA（想恢复官方联网就用这个）
+    [8] 打开日志目录
 
-  第一次用只需 [1] -> [2]。
+  ---- 第一次用，按这五步走 ----
+
+    (1) 选 [1] 一键安装    生成证书、装 CA、写 hosts
+    (2) 选 [2] 起桩        只起桩，不会启动游戏
+    (3) 选 [5] 进子菜单，再选 [1] 校验  检查 steamclient 模式是否就绪
+    (4) 仍在子菜单里选 [5] 同步游戏目录  按当前游戏路径重新生成
+                                        ColdClientLoader.ini
+    (5) 仍在子菜单里选 [2] 用 steamclient 模式启动游戏
+
+  注意 [3][4][5] 这三步都是在 [5] 的子菜单里选的，
+  子菜单里操作完选 [0] 才回主菜单。
+
+  以后每次玩只要：[2] 起桩 -> [5] 进子菜单 -> [2] 启动游戏。
+
+  ---- 为什么不能直接双击 MonsterHunterWilds.exe ----
+
+  游戏用的是原版 steam_api64.dll，直接跑会走真实 Steam 认证，
+  而 OBT 的 AppId 3065170 已经关服 —— 会在极早期崩溃，
+  桩一个请求都收不到。必须由 loader 注入 steamclient64.dll 绕过认证。
 
 
 【环境要求】
@@ -91,22 +110,21 @@
 
        steamclient.dll
        steamclient64.dll
-       ColdClientLoader.ini
        steamclient_loader_x32.exe
        steamclient_loader_x64.exe
        GameOverlayRenderer.dll        （建议一并放入）
        GameOverlayRenderer64.dll      （建议一并放入）
+       extra_dlls\steamclient_extra_x32.dll
+       extra_dlls\steamclient_extra_x64.dll
 
      本工具不分发这些文件（版权原因），需自行准备。
+     该目录下的 PUT_FILES_HERE.md 有现成的复制命令，改一下路径直接粘。
 
-  3. 打开 ColdClientLoader.ini，确认这两行是你的游戏路径：
+  3. ColdClientLoader.ini 不用手写，也不用自己放：
+     菜单 [5] -> [5] 同步游戏目录，会按你当前找到的游戏路径自动生成，
+     Exe / ExeRunDir 自动填好，AppId 固定写 3065170，不用改。
 
-       Exe=E:\...\MonsterHunterWildsBetatest\MonsterHunterWilds.exe
-       ExeRunDir=E:\...\MonsterHunterWildsBetatest
-
-     AppId 必须是 3065170，不要改。
-
-  4. 菜单选 [5] Steam 伪装 -> [1] 检查 -> [2] 启动
+  4. 菜单选 [5] Steam 伪装 -> [1] 校验 -> [2] 用 steamclient 模式启动游戏
 
   ---- 怎么确认没搞错 ----
 
@@ -122,6 +140,26 @@
 
     steamclient 模式的配置放在 steamclient64.dll 旁边
     regular  模式的配置是游戏目录下的 steam_settings\
+
+【和 Steam 客户端、REFramework 能一起用吗】
+
+  能。本工具支持与 Steam 客户端、REFramework 一起使用：
+  steamclient 模式保留游戏原版 steam_api64.dll 不动，Steam 客户端可以
+  照常开着；REF 的 dinput8.dll 也不受影响，两边不冲突。
+
+  但有一个副作用：桩和 hosts 重定向生效期间，本机的《荒野》会卡在
+  「正在连接服务器」。原因是它要连的域名全被 hosts 指向了本地桩，
+  而桩只回放 OBT 的数据。这是预期行为，不是故障。
+
+  想恢复正常联网（去玩正式版、或要用 Steam 联机）：
+
+    还原（推荐）   菜单 [7] 卸载，停桩 + 移除 hosts + 卸根证书，一次到位
+    只去掉 hosts   先菜单 [3] 停桩，再运行 _b\tools\uninstall_hosts.ps1
+
+  卸载只动 hosts / 根证书 / 桩，不碰游戏文件、模拟层二进制和存档。
+  下次要用重新走一遍 [1] -> [2] -> [5] -> [2] 即可。
+
+  另外：排查崩溃时建议先临时关掉 REF 的 MOD，它自身的报错会盖住真实原因。
 
 【手柄支持】
 
@@ -194,15 +232,23 @@
 【不想用了怎么还原】
 
   菜单选 [7]，会停桩、移除 hosts、卸载根证书。
+  这也是让本机《荒野》恢复官方联网的正常做法（见上文【和 Steam 客户端、
+  REFramework 能一起用吗】）。
+
   想连 Steam 伪装一起卸，就运行：
     powershell -ExecutionPolicy Bypass -File _kit\kit\uninstall.ps1 -All
 
 
 【出问题看哪里】
 
-  _b\logs\server.out      桩的请求日志（HIT = 命中回放）
-  _b\logs\ws_*.log         WebSocket 帧记录
-  _b\capture\              抓包（在线模式下录制）
+  _b\logs\stub_YYYYMMDD.log   桩的请求日志（RAW = 收到流量，HIT = 命中回放）
+  _b\logs\server.out          桩的控制台输出
+  _b\logs\ws_*.log            WebSocket 帧记录
+  _b\capture\                 抓包（在线模式下录制）
+
+  判断桩是否正常：日志里出现 RAW / HIT 行，说明游戏流量到达了。
+  出现 UNMATCHED 说明缺路由。
+  菜单 [8] 可以直接打开日志目录。
 
   常见错误码对照见 README.md。
 
