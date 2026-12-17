@@ -65,7 +65,8 @@ OBT 客户端有硬性在线依赖，关服后表现为三类错误：
 | 创建私人大厅 | ⚠️ 卡在「正在连接中」 |
 | 多人大厅 / 联机 | ❌ 专用服务器架构，非 P2P，无数据基础 |
 
-> 路由共 **45 条**，覆盖登录 → 大厅 → 任务 → 结算全流程。
+> `routes.json` 共 **60 条**（57 条精确路径 + 3 条通配），其中主域名
+> `api.obt.wilds.monsterhunter.com` 下 45 条，覆盖登录 → 大厅 → 任务 → 结算全流程。
 
 ---
 
@@ -79,9 +80,24 @@ OBT 客户端有硬性在线依赖，关服后表现为三类错误：
 
 ### 方式一：用菜单（推荐）
 
-双击 `Start.cmd`，依次选 **`[1]` 一键安装** → **`[2]` 启动**。
+双击 `Start.cmd`，**首次使用按这五步走**：
 
-装 Steam 模拟层见 [Steam 模拟层](#steam-模拟层)，需要先准备好才能启动游戏。
+| 步骤 | 选什么 | 做什么 |
+|---|---|---|
+| 1 | `[1]` 一键安装 | 生成证书 → 装 CA（用户级，不弹 UAC）→ 写 hosts（弹一次 UAC） |
+| 2 | `[2]` 起桩 | **只**启动 443 上的本地服务桩，**不会启动游戏** |
+| 3 | `[5]` → `[1]` | 进 Steam 伪装子菜单，**校验** steamclient 模式是否就绪 |
+| 4 | `[5]` → `[5]` | **同步游戏目录**：按当前游戏路径重新生成 `ColdClientLoader.ini` |
+| 5 | `[5]` → `[2]` | 用 **steamclient 模式**注入启动游戏 |
+
+> `[5]` 是子菜单，`[1]`/`[5]`/`[2]` 都是**在子菜单里**选的，子菜单里操作完选 `[0]` 才回主菜单。
+> 之后每次玩只要 `[2]` 起桩 → `[5]` → `[2]` 启动。
+
+**为什么不能直接双击 `MonsterHunterWilds.exe`**：游戏用的是原版 `steam_api64.dll`，
+直接跑会走真实 Steam 认证，而 OBT 的 AppId `3065170` 已关服 —— 会在极早期崩溃，
+桩连一个请求都收不到。必须由 loader 注入 `steamclient64.dll` 绕过认证。
+
+启动前的准备（放模拟层文件、确认 `steam_api64.dll` 保持原版）见 [Steam 模拟层](#steam-模拟层)。
 
 ### 方式二：命令行
 
@@ -93,11 +109,18 @@ certutil -addstore -user Root "_b\certs\ca\rootCA.crt"
 # 2) 重定向 15 个域名（需要管理员）
 powershell -ExecutionPolicy Bypass -File "_b\tools\install_hosts.ps1"
 
-# 3) 起桩
+# 3) 起桩（只起桩，不启动游戏）
 powershell -ExecutionPolicy Bypass -File "_b\run_server.ps1"
 
 # 4) 自测（期望 4/4 域名 CN 匹配）
 python _b\selftest.py
+
+# 5) 按当前游戏目录生成 loader 配置
+powershell -ExecutionPolicy Bypass -File "_kit\kit\steam.ps1" -InitOnly
+
+# 6) 用 loader 启动游戏（工作目录必须是 loader 所在目录）
+$d = "_b\steam_emu\steamclient_mode"
+Start-Process "$d\steamclient_loader_x64.exe" -WorkingDirectory $d
 ```
 
 ### 关于 443 端口
@@ -142,12 +165,12 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | Select-Object LocalAddress,O
 | 选项 | 实际做的事 |
 |---|---|
 | **1 一键安装** | 检查 Python/msgpack → 生成证书 → 装 CA（用户级，不弹 UAC）→ 写 hosts（弹一次 UAC） |
-| **2 启动** | 前置校验 → 起桩 → 自检证书 → 拉起游戏 |
+| **2 起桩** | 前置校验 → 起桩 → 自检证书。**只起桩，不启动游戏** |
 | **3 停止** | 关掉 443 上的桩进程 |
 | **4 状态** | 桩 / hosts / CA / 端口 / 最近日志一次看全 |
-| **5 Steam 伪装** | `steamclient` 模式的检查与启动（推荐）；`regular` 模式保留为备选并带警告 |
+| **5 Steam 伪装** | 子菜单：`[1]` 校验 → `[5]` 同步游戏目录 → `[2]` 用 `steamclient` 模式启动游戏；`regular` 模式仅作备选并带警告 |
 | **6 时间与 OBT** | 体检 OBT 窗口、JWT 过期、响应时间字段；加 `-Fix` 一键修复 |
-| **7 卸载** | 停桩 → 移除 hosts（UAC）→ 卸 CA |
+| **7 卸载** | 停桩 → 移除 hosts（UAC）→ 卸 CA。**想恢复官方联网就用这个** |
 | **8 日志** | 打开日志目录 |
 
 **「时间与 OBT」具体做什么**：关服后客户端会因时间窗口过期拒绝进入，不同时区还有额外偏差。这个选项会——
@@ -163,6 +186,27 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | Select-Object LocalAddress,O
 ---
 
 ## 常见问题
+
+### 和 Steam 客户端、REFramework 能一起用吗
+
+**能，本项目支持与 Steam 客户端、[REFramework](https://github.com/praydog/REFramework) 一起使用。**
+`steamclient` 模式保留游戏原版 `steam_api64.dll` 不动，Steam 客户端可以照常开着；
+REF 的 `dinput8.dll` 也不受影响，两边不冲突。
+
+**但有一个副作用**：桩和 hosts 重定向生效期间，**本机的《荒野》会卡在「正在连接服务器」**。
+原因是要连的域名全被 hosts 指向了本地桩，而桩只回放 OBT 的数据。这是预期行为，不是故障。
+
+想恢复正常联网（去玩正式版、或要用 Steam 联机）：
+
+| 做法 | 操作 |
+|---|---|
+| **还原（推荐）** | 菜单 `[7]` 卸载 —— 停桩 + 移除 hosts 重定向 + 卸根证书，一次到位 |
+| 只去掉 hosts | 菜单 `[3]` 停桩后，运行 `_b\tools\uninstall_hosts.ps1`（保留 CA） |
+
+> 卸载只动 hosts / 根证书 / 桩，**不碰游戏文件、模拟层二进制和存档**；
+> 下次要用重新跑 `[1]` 一键安装 → `[2]` 起桩 → `[5]` → `[2]` 启动即可。
+>
+> 另外：排查崩溃时建议先临时关掉 REF 的 MOD，它自身的报错会盖住真实原因。
 
 ### 国家列表 / 协议页显示空白
 
@@ -414,17 +458,22 @@ GameOverlayRenderer.dll  GameOverlayRenderer64.dll   （建议一并放入）
 
 ### 配置并启动
 
+`ColdClientLoader.ini` **不用手写**：菜单 `[5]` → `[5]`（同步游戏目录）会按当前游戏路径
+自动生成，`AppId` 固定写 `3065170`。生成出来的内容形如：
+
 ```ini
-# ColdClientLoader.ini —— Exe/ExeRunDir 改成你自己的路径，AppId 必须是 3065170
 [SteamClient]
 Exe=E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest\MonsterHunterWilds.exe
 ExeRunDir=E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest
 AppId=3065170
 ```
 
-菜单 `[5]` → `[1]` 检查 → `[2]` 启动。或命令行（**工作目录必须是 loader 所在目录**）：
+然后菜单 `[5]` → `[1]` 校验 → `[2]` 启动。或命令行（**工作目录必须是 loader 所在目录**）：
 
 ```powershell
+# 生成/更新 ini（换成你的游戏路径）
+powershell -ExecutionPolicy Bypass -File "_kit\kit\steam.ps1" -InitOnly -GameDir "E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest"
+
 $d = "_b\steam_emu\steamclient_mode"
 Start-Process "$d\steamclient_loader_x64.exe" -WorkingDirectory $d
 ```
@@ -453,16 +502,29 @@ Get-ChildItem "E:\SteamLibrary\steamapps\common\MonsterHunterWildsBetatest" -Fil
 | 手柄（Xbox） | ✅ 即插即用 |
 | 手柄（PS5 / NS2） | ❌ 不支持直连，需 ViGEm 转 XInput |
 | 私人大厅 | 创建仍会失败；单人在线不受影响 |
+| 与 Steam 客户端 / REFramework 共存 | ✅ 可共存；但桩生效期间本机荒野会卡在「正在连接服务器」，用菜单 `[7]` 卸载还原 hosts 即恢复 |
 
 ---
 
 ## 回滚
+
+**首选菜单 `[7]` 卸载**：停桩 → 移除 hosts 重定向（UAC）→ 卸根证书，一步到位。
+不想连 CA 一起卸，只想去掉 hosts 重定向、让《荒野》恢复官方联网时，也可以单独跑：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "_b\tools\uninstall_hosts.ps1"
+```
+
+完整还原（含证书）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "_b\tools\uninstall_hosts.ps1"
 powershell -ExecutionPolicy Bypass -File "_b\tools\uninstall_ca.ps1"
 Get-NetTCPConnection -LocalPort 443 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
 ```
+
+> 最后那条按端口杀进程**可能误伤占着 443 的无关程序**（`steamcommunity_302`、加速器）。
+> 稳妥做法是用菜单 `[3]` 停止 —— 它只认命令行含 `stub_server.py` 的进程。
 
 ---
 
