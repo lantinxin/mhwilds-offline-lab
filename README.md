@@ -726,6 +726,8 @@ CRight=START    # 地图
 
 ## 致谢
 
+- [**OranImp/mhwilds-offline-lab**](https://github.com/OranImp/mhwilds-offline-lab) — **本项目的上游**
+  最初的桩框架、路由录制思路与协议分析起点均来自这里。上游已停止维护，本项目在其基础上继续开发
 - [REFramework](https://github.com/praydog/REFramework) — 运行时脚本与内存访问
 - [Goldberg Steam Emulator](https://github.com/alex47exe/gse_fork) — Steam API 模拟
   （本项目用其 **steamclient 注入模式**，不替换游戏原版 `steam_api64.dll`）
