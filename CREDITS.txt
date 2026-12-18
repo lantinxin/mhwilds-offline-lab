@@ -1,0 +1,66 @@
+MHWilds Ascendance OBT - Offline Kit
+=====================================
+
+Attribution / 来源声明
+-----------------------
+
+This project is based on **OranImp/mhwilds-offline-lab**
+https://github.com/OranImp/mhwilds-offline-lab
+
+Licensed under the MIT License.
+Copyright (c) 2026 OranImp
+
+The original TLS stub framework, route recording approach and protocol analysis
+originated from that project. Modifications and additions in this release:
+Copyright (c) 2026 lantinxin
+
+The full MIT license text with both copyright notices is preserved in the
+LICENSE file included in this download.
+
+MIT License permits use, modification and redistribution provided the original
+copyright notice is retained. No prior permission from the upstream author is
+required under MIT; attribution is the only obligation.
+
+
+Third-party credits
+-------------------
+
+- REFramework by praydog
+  https://github.com/praydog/REFramework
+
+- Goldberg Steam Emulator / gse_fork by alex47exe
+  https://github.com/alex47exe/gse_fork
+
+- kvasszn/ree-save-editor - RE Engine DSSS / Mandarin save format reference
+  https://github.com/kvasszn/ree-save-editor
+
+- OranImp/Wilds-Beta-Transfer - retail save conversion tool (GNU GPL-3.0)
+  https://github.com/OranImp/Wilds-Beta-Transfer
+  This is a SEPARATE project. None of its code is included in this download.
+  It is only recommended to users who want to migrate a retail save.
+
+
+What is NOT included
+--------------------
+
+For copyright reasons this package does NOT contain:
+
+- Steam client binaries (steamclient.dll / steamclient64.dll)
+- Goldberg / gse_fork emulator binaries (loader, GameOverlayRenderer, extra_dlls)
+- Any Monster Hunter Wilds game data, assets or saves
+
+The game's original steam_api64.dll must remain untouched (298,384 bytes).
+See _b/steam_emu/steamclient_mode/PUT_FILES_HERE.md for how to supply the
+emulator binaries yourself.
+
+Certificate private keys (*.key) are also excluded and are generated locally
+on first run by _b/certs/make_certs.py.
+
+
+Disclaimer
+----------
+
+For save preservation and protocol research only.
+Not affiliated with Capcom or Valve.
+No game files, no DRM circumvention, no Capcom assets are distributed.
+Use at your own risk. Keep your own backups.
