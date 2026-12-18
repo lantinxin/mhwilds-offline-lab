@@ -534,6 +534,9 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | ForEach-Object { Stop-Proces
   最初的桩框架、路由录制思路与协议分析起点均来自这里
 - [REFramework](https://github.com/praydog/REFramework) — 运行时脚本与内存访问
 - [Goldberg Steam Emulator](https://github.com/alex47exe/gse_fork) — Steam API 模拟（用其 steamclient 注入模式）
+- [kvasszn/ree-save-editor](https://github.com/kvasszn/ree-save-editor) — RE Engine DSSS / Mandarin 存档格式参考
+- [OranImp/Wilds-Beta-Transfer](https://github.com/OranImp/Wilds-Beta-Transfer) — 本体存档转换工具（**GNU GPL-3.0**）。
+  这是**独立项目**，本仓库不含其任何代码，仅推荐给想迁移正式版存档的用户
 - 协议结构来自对客户端二进制与 OBT 期间流量的分析
 
 ---
