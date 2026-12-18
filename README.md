@@ -187,6 +187,25 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | Select-Object LocalAddress,O
 
 ## 常见问题
 
+### 一键安装：依赖装不上、四个源全部「退出码 9009」
+
+**多半不是网络问题，而是脚本调到的 `python` 不是真正的 Python。**
+
+Windows 10/11 默认在用户 PATH 里放了一个 0 字节的 `%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe`
+（Microsoft Store 的应用执行别名）。如果安装 Python 时没勾 **Add python.exe to PATH**，
+`python` 命令就会命中这个占位符：它执行后立刻返回退出码 9009、没有任何输出，
+于是界面显示 `Python 未知`，四个 pip 源逐个报「退出码 9009」。
+
+**v1.0.14 起脚本会自动绕过它**：依次尝试 `py -3` 启动器、PATH 里的 python/python3、
+注册表 `PythonCore` 和常见安装目录，逐个实测可用才采用；安装界面会显示实际使用的解释器路径
+（例如 `Python 3.11  C:\Users\...\Programs\Python\Python311\python.exe`）。
+
+如果仍提示「找不到可用的 python」，任选其一：
+
+1. 重装 Python（[python.org](https://www.python.org/downloads/) 安装包），安装时勾选 **Add python.exe to PATH**；
+2. 把已安装的 Python 目录加入 PATH（通常是 `%LOCALAPPDATA%\Programs\Python\Python3xx\`）；
+3. 打开 设置 → 应用 → 高级应用设置 → 应用执行别名，关闭 `python.exe` / `python3.exe` 后重开本窗口。
+
 ### 和 Steam 客户端、REFramework 能一起用吗
 
 **能，本项目支持与 Steam 客户端、[REFramework](https://github.com/praydog/REFramework) 一起使用。**

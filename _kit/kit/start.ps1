@@ -58,7 +58,14 @@ if ($Online) { $args += "--upstream-live"; Write-Warn2 "在线模式：请求会
 else { Write-Info "离线模式：纯本地回放 routes.json" }
 Write-Info ("监听地址：" + (Get-StubAddress))
 
-$proc = Start-Process -FilePath "python" -ArgumentList $args -WindowStyle Hidden `
+$pyExe = Get-PythonExe
+if (-not $pyExe) {
+    Write-Err2 "找不到可用的 python"
+    Get-PythonNotFoundHelp | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor Yellow }
+    return
+}
+
+$proc = Start-Process -FilePath $pyExe -ArgumentList $args -WindowStyle Hidden `
         -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
 Start-Sleep -Seconds 3
 

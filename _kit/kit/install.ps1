@@ -7,22 +7,48 @@ Write-Head "一键安装"
 
 # ---- 1. Python 与依赖 ----
 Write-Info "[1/4] 检查 Python 运行时"
-$py = Get-Command python -ErrorAction SilentlyContinue
-if (-not $py) {
-    Write-Err2 "找不到 python。请先安装 Python 3.11+ 并加入 PATH。"
+# 不能用 Get-Command python 判断：Windows 默认在 PATH 里放了一个 0 字节的
+# Microsoft Store 占位符（WindowsApps\python.exe），执行返回 9009。
+# Get-PythonExe 会跳过它，回退到 py -3 / 注册表 / 常见安装目录（见 common.ps1）。
+$pyExe = Get-PythonExe
+if (-not $pyExe) {
+    Write-Err2 "找不到可用的 python"
+    Get-PythonNotFoundHelp | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor Yellow }
     return
 }
 
 # 注意：这里一律走 Invoke-Native，不要直接 `python ... 2>$null`。
 # 5.1 下原生程序的 stderr 会被当成终止错误抛出（详见 common.ps1 里 Invoke-Native 的注释），
 # 而依赖缺失时 python 恰好会往 stderr 打 Traceback —— 正是最需要正常处理的那种情况。
-$verRes = Invoke-Python -Arguments @("-c", "import sys;print('%d.%d'%sys.version_info[:2])")
-$ver = ($verRes.Output | Where-Object { $_ -match '^\d+\.\d+$' } | Select-Object -First 1)
+$ver = $script:PYTHON_VERSION
 if (-not $ver) { $ver = "未知" }
-Write-Ok ("Python " + $ver + "  " + $py.Source)
+Write-Ok ("Python " + $ver + "  " + $pyExe)
+if ($ver -ne "未知") {
+    $vp = $ver.Split('.')
+    if (([int]$vp[0] -lt 3) -or (([int]$vp[0] -eq 3) -and ([int]$vp[1] -lt 9))) {
+        Write-Warn2 "Python 版本偏低（要求 3.11+），依赖可能装不上。建议装新版。"
+    }
+}
 
 $importProbe = @("-c", "import msgpack, h2, cryptography;print('ok')")
-$depsOk = Test-NativeOk -Exe "python" -Arguments $importProbe
+$depsOk = Test-NativeOk -Exe $pyExe -Arguments $importProbe
+
+# pip 本身缺失时先尝试自举（部分精简安装 / embeddable 包没有 pip）
+if (-not $depsOk) {
+    if (-not (Test-NativeOk -Exe $pyExe -Arguments @("-m", "pip", "--version"))) {
+        Write-Warn2 "该 Python 没有 pip，尝试 ensurepip 自举 ..."
+        $epRes = Invoke-Native -Exe $pyExe -Arguments @("-m", "ensurepip", "--upgrade")
+        if (-not (Test-NativeOk -Exe $pyExe -Arguments @("-m", "pip", "--version"))) {
+            Write-Err2 "pip 不可用（ensurepip 也失败）"
+            $epRes.Output | Where-Object { $_.Trim() } | Select-Object -Last 5 | ForEach-Object {
+                Write-Host ("      " + $_) -ForegroundColor DarkGray
+            }
+            Write-Info "  请用 python.org 的安装包重装 Python（勾选 pip 和 Add to PATH）。"
+            return
+        }
+        Write-Ok "pip 已就绪"
+    }
+}
 
 if (-not $depsOk) {
     Write-Warn2 "缺少依赖（msgpack / h2 / cryptography），尝试安装 ..."
@@ -43,20 +69,24 @@ if (-not $depsOk) {
         Write-Info ("  尝试 " + $src.Name + " ...")
         $pipArgs = @("-m", "pip", "install", "--disable-pip-version-check",
                      "--timeout", "20", "msgpack", "h2", "cryptography") + $src.Args
-        $pipRes = Invoke-Native -Exe "python" -Arguments $pipArgs
+        $pipRes = Invoke-Native -Exe $pyExe -Arguments $pipArgs
 
-        if (Test-NativeOk -Exe "python" -Arguments $importProbe) {
+        if (Test-NativeOk -Exe $pyExe -Arguments $importProbe) {
             $depsOk = $true
             Write-Ok ("  依赖已通过 " + $src.Name + " 安装完成")
             break
         }
 
         # 失败时只回显最后几行，避免刷屏；把完整原因留给用户判断
-        $tail = $pipRes.Output | Where-Object { $_.Trim() } | Select-Object -Last 3
+        $tail = $pipRes.Output | Where-Object { $_.Trim() } | Select-Object -Last 5
         if ($tail) {
             $tail | ForEach-Object { Write-Host ("      " + $_) -ForegroundColor DarkGray }
         }
         Write-Warn2 ("  " + $src.Name + " 未成功（退出码 " + $pipRes.ExitCode + "）")
+        if ($pipRes.ExitCode -eq 9009) {
+            Write-Warn2 "    退出码 9009 = 执行的 python 不是真正的解释器（多半是 Microsoft Store 占位符）"
+            break
+        }
     }
 }
 

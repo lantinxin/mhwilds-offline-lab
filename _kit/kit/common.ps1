@@ -181,7 +181,7 @@ function Test-StubProcess([int]$processId) {
 
 function Get-StubPid {
     # 1) 先按命令行精确找桩（最可靠，不依赖端口）
-    $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+    $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='python3.exe'" -ErrorAction SilentlyContinue |
              Where-Object { $_.CommandLine -and $_.CommandLine -match 'stub_server\.py' }
     if ($procs) { return ($procs | Select-Object -First 1).ProcessId }
 
@@ -315,6 +315,151 @@ function Test-GameRunning {
     return [bool](Get-Process MonsterHunterWilds -ErrorAction SilentlyContinue)
 }
 
+# ---- Python 解释器定位（避开 Microsoft Store 的 0 字节占位符）----
+#
+# 背景（2026-12-18 其他用户反馈）：
+#   Windows 10/11 默认在用户 PATH 里放了一个 0 字节的
+#   %LOCALAPPDATA%\Microsoft\WindowsApps\python.exe（应用执行别名 / App Execution Alias）。
+#   只要装 Python 时没勾 "Add to PATH"（或真实 Python 排在它后面），
+#   Get-Command python 就会找到这个占位符：它执行后立刻返回退出码 9009、
+#   且不输出任何内容。于是：
+#     - 版本探测拿到空 → 界面显示 "Python 未知"
+#     - 依赖探测失败 → 四个 pip 源全部 "退出码 9009"
+#   电脑上其实装了 Python，只是不在 PATH 里。
+#
+# 所以不能只看 Get-Command python，必须逐个候选真正执行一次验证。
+#
+# 候选顺序：$env:MHW_PYTHON（手动覆盖）→ py -3 启动器 → PATH 里的 python/python3
+#          → 注册表 PythonCore → 常见安装目录。
+# 每个候选都用 `-c "import sys;print(...)"` 实测，退出码 0 且能打印版本号才算数。
+
+function Test-PythonExe {
+    param([string]$Exe)
+    if (-not $Exe) { return $null }
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return $null }
+    try {
+        $fi = Get-Item -LiteralPath $Exe -ErrorAction Stop
+        if ($fi.Length -eq 0) { return $null }      # Store 占位符就是 0 字节
+    } catch { return $null }
+    $r = Invoke-Native -Exe $Exe -Arguments @("-c", "import sys;print('%d.%d'%sys.version_info[:2])")
+    if ($r.ExitCode -ne 0) { return $null }
+    foreach ($line in $r.Output) {
+        $t = ([string]$line).Trim()
+        if ($t -match '^\d+\.\d+$') { return $t }
+    }
+    return $null
+}
+
+function Get-PythonCandidates {
+    $cands = New-Object System.Collections.ArrayList
+
+    # 0) 手动覆盖：$env:MHW_PYTHON = 完整 python.exe 路径
+    if ($env:MHW_PYTHON) { [void]$cands.Add($env:MHW_PYTHON.Trim().Trim('"')) }
+
+    # 1) py 启动器：python.org 安装包默认装到 C:\Windows\py.exe，即使没勾 Add to PATH 也在
+    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        $r = Invoke-Native -Exe $pyLauncher.Source -Arguments @("-3", "-c", "import sys;print(sys.executable)")
+        if ($r.ExitCode -eq 0) {
+            foreach ($l in $r.Output) {
+                $t = ([string]$l).Trim()
+                if ($t -and ($t -like "*python*.exe")) { [void]$cands.Add($t) }
+            }
+        }
+    }
+
+    # 2) PATH 里的 python / python3（可能是 0 字节 Store 占位符，交给 Test-PythonExe 过滤）
+    foreach ($name in @("python", "python3")) {
+        foreach ($c in @(Get-Command $name -All -ErrorAction SilentlyContinue)) {
+            $p = $null
+            if ($c.PSObject.Properties['Path'] -and $c.Path) { $p = $c.Path } else { $p = $c.Source }
+            if ($p) { [void]$cands.Add($p) }
+        }
+    }
+
+    # 3) 注册表 PythonCore（python.org 安装包会写 InstallPath；版本号降序）
+    foreach ($hive in @("HKCU:\Software\Python\PythonCore",
+                        "HKLM:\Software\Python\PythonCore",
+                        "HKLM:\Software\WOW6432Node\Python\PythonCore")) {
+        if (-not (Test-Path $hive)) { continue }
+        foreach ($k in @(Get-ChildItem $hive -ErrorAction SilentlyContinue | Sort-Object PSChildName -Descending)) {
+            $ip = Join-Path $k.PSPath "InstallPath"
+            $dir = $null
+            try { $dir = (Get-ItemProperty -LiteralPath $ip -ErrorAction Stop).'(default)' } catch { }
+            if ($dir) { [void]$cands.Add((Join-Path $dir "python.exe")) }
+        }
+    }
+
+    # 4) 常见安装目录（含 Microsoft Store 装出来的真实 Python 包目录）
+    $globs = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python3*\python.exe"),
+        "C:\Program Files\Python3*\python.exe",
+        "C:\Program Files (x86)\Python3*\python.exe",
+        "C:\Python3*\python.exe",
+        (Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\PythonSoftwareFoundation.Python.*\python.exe"),
+        "C:\ProgramData\anaconda3\python.exe",
+        (Join-Path $env:USERPROFILE "anaconda3\python.exe"),
+        (Join-Path $env:USERPROFILE "miniconda3\python.exe")
+    )
+    foreach ($g in $globs) {
+        foreach ($f in @(Get-Item -Path $g -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)) {
+            if ($f -and $f.Length -gt 0) { [void]$cands.Add($f.FullName) }
+        }
+    }
+
+    return @($cands | Select-Object -Unique)
+}
+
+# 返回可用的 python.exe 完整路径；找不到返回 $null。
+# 成功后 $script:PYTHON_EXE / $script:PYTHON_VERSION 可用。
+function Get-PythonExe {
+    if ($script:PYTHON_EXE -and (Test-Path -LiteralPath $script:PYTHON_EXE)) {
+        return $script:PYTHON_EXE
+    }
+    $script:PYTHON_EXE = $null
+    $script:PYTHON_VERSION = $null
+    $script:PYTHON_SEEN = @()
+    $lowVersion = $null
+    $lowExe = $null
+    foreach ($c in (Get-PythonCandidates)) {
+        if (-not $c) { continue }
+        $v = Test-PythonExe $c
+        if (-not $v) { $script:PYTHON_SEEN += $c; continue }
+        $parts = $v.Split('.')
+        $major = [int]$parts[0]; $minor = [int]$parts[1]
+        # 依赖包（h2 等）要求 Python >= 3.9；优先选满足的
+        if ($major -gt 3 -or ($major -eq 3 -and $minor -ge 9)) {
+            $script:PYTHON_EXE = $c
+            $script:PYTHON_VERSION = $v
+            return $c
+        }
+        if (-not $lowExe) { $lowExe = $c; $lowVersion = $v }
+        $script:PYTHON_SEEN += $c
+    }
+    if ($lowExe) {
+        $script:PYTHON_EXE = $lowExe
+        $script:PYTHON_VERSION = $lowVersion
+        return $lowExe
+    }
+    return $null
+}
+
+# 找不到 Python 时的诊断文案（返回字符串数组）
+function Get-PythonNotFoundHelp {
+    $lines = @()
+    $lines += "找不到可用的 Python 解释器。"
+    $lines += "  已检查：py 启动器、PATH 里的 python/python3、注册表 PythonCore、常见安装目录。"
+    $alias = Join-Path $env:LOCALAPPDATA "Microsoft\WindowsApps\python.exe"
+    if (Test-Path -LiteralPath $alias) {
+        $lines += "  注意：PATH 里的 python 是 Microsoft Store 的 0 字节占位符（执行返回 9009），不是真正的 Python。"
+    }
+    $lines += "  解决办法（任选其一）："
+    $lines += "    1) 重装 Python（python.org），安装时勾选 Add python.exe to PATH"
+    $lines += "    2) 把已安装的 Python 目录加入 PATH（通常是 %LOCALAPPDATA%\Programs\Python\Python3xx\）"
+    $lines += "    3) 设置 -> 应用 -> 高级应用设置 -> 应用执行别名，关闭 python.exe / python3.exe 后重开本窗口"
+    return $lines
+}
+
 # ---- 原生程序调用（避开 Windows PowerShell 5.1 的 NativeCommandError 陷阱）----
 #
 # 背景（真实踩坑，2026-12-16 其他用户反馈）：
@@ -379,11 +524,16 @@ function Invoke-Native {
 }
 
 # 调用 Python 的统一入口：固定带上 UTF-8 输出编码，避免中文回显乱码
+# 解释器走 Get-PythonExe 解析（跳过 Microsoft Store 的 0 字节占位符，见上方说明）
 function Invoke-Python {
     param(
         [string[]]$Arguments = @()
     )
-    return Invoke-Native -Exe "python" -Arguments $Arguments `
+    $exe = Get-PythonExe
+    if (-not $exe) {
+        return @{ Output = @("找不到可用的 Python 解释器（PATH 里的 python 可能是 Microsoft Store 的 0 字节占位符，退出码 9009）"); ExitCode = 9009 }
+    }
+    return Invoke-Native -Exe $exe -Arguments $Arguments `
                          -Env @{ "PYTHONIOENCODING" = "utf-8"; "PYTHONUTF8" = "1" }
 }
 

@@ -42,6 +42,15 @@
   - Python 3.11 或更高（安装时勾选 Add to PATH）
   - 首次运行会自动 pip 安装 msgpack、h2、cryptography
 
+  如果一键安装提示「依赖安装失败」且四个源都显示「退出码 9009」：
+  这不是网络问题，而是 PATH 里的 python 命中了 Microsoft Store 的占位符
+  （%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe，0 字节）。
+  新版脚本会自动绕过它（依次尝试 py -3、PATH、注册表、常见安装目录），
+  界面会显示实际用到的 Python 路径；若仍找不到，任选其一：
+    1) 重装 Python（python.org），安装时勾选 Add python.exe to PATH
+    2) 把已安装的 Python 目录加入 PATH
+    3) 设置 -> 应用 -> 高级应用设置 -> 应用执行别名，关闭 python.exe / python3.exe
+
 
 【443 端口被占用怎么办】
 

@@ -18,6 +18,20 @@ $server = Join-Path $B "stub\stub_server.py"
 $out = Join-Path $B "logs\server.out"
 $err = Join-Path $B "logs\server.err"
 
+# 复用 _kit\kit\common.ps1 的 Python 定位（跳过 Microsoft Store 的 0 字节占位符）
+$pyExe = "python"
+$common = Join-Path (Split-Path $B -Parent) "_kit\kit\common.ps1"
+if (Test-Path $common) {
+    . $common
+    $resolved = Get-PythonExe
+    if ($resolved) { $pyExe = $resolved }
+    else {
+        Write-Host "找不到可用的 Python 解释器：" -ForegroundColor Red
+        Get-PythonNotFoundHelp | ForEach-Object { Write-Host ("  " + $_) -ForegroundColor Yellow }
+        exit 1
+    }
+}
+
 # 桩的监听地址来自 _b\stub\bind.conf（与 install_hosts.ps1 写入的 IP 一致）
 $StubHost = "127.0.0.1"
 $StubPort = 443
@@ -49,7 +63,7 @@ function Test-StubProcess([int]$procId) {
 
 function Get-StubPid {
     # 按命令行精确找桩，避免误杀占用 443 的其它程序
-    $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+    $procs = Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='python3.exe'" -ErrorAction SilentlyContinue |
              Where-Object { $_.CommandLine -and $_.CommandLine -match 'stub_server\.py' }
     if ($procs) { return ($procs | Select-Object -First 1).ProcessId }
 
@@ -76,7 +90,7 @@ function Start-Stub([string]$m) {
     $stubArgs = @(('"' + $server + '"'), "--host", $StubHost, "--port", $StubPort)
     if ($m -eq "online") { $stubArgs += "--upstream-live" }
     New-Item -ItemType Directory -Force -Path (Split-Path $out -Parent) | Out-Null
-    $proc = Start-Process -FilePath "python" -ArgumentList $stubArgs -WindowStyle Hidden `
+    $proc = Start-Process -FilePath $pyExe -ArgumentList $stubArgs -WindowStyle Hidden `
          -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
     Start-Sleep -Seconds 3
     Write-Host ("  已启动 (" + $m + ") PID " + $proc.Id + "  监听 " + $StubHost + ":" + $StubPort)
