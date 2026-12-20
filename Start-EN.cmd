@@ -76,6 +76,7 @@ echo   [5]  Steam spoof    steamclient mode: check / launch / uninstall
 echo   [6]  Time and OBT   Ignore time zone and expiry windows
 echo   [7]  Uninstall      Remove hosts / CA
 echo   [8]  Open log folder
+echo   [9]  Convert saves  Steam online-era saves -^> offline kit (auto SteamID)
 echo.
 echo   To play:  [2] start stub  -^>  [5] check  -^>  launch
 echo   [0]  Exit
@@ -94,6 +95,7 @@ if "!SEL!"=="5" goto do_steam
 if "!SEL!"=="6" goto do_time
 if "!SEL!"=="7" goto do_uninstall
 if "!SEL!"=="8" goto do_logs
+if "!SEL!"=="9" goto do_transfer
 if "!SEL!"=="0" goto do_exit
 goto menu
 
@@ -190,6 +192,42 @@ if exist "%CORE%\logs" (
   timeout /t 2 >nul
 )
 goto menu
+
+:do_transfer
+cls
+call :transfer_menu
+goto menu
+
+:transfer_menu
+echo ============================================================
+echo   Convert saves  (Steam online era  ^<^->  offline kit)
+echo ============================================================
+echo.
+echo   Both sides use the same DSSS container; only the encryption
+echo   key differs (it is bound to the SteamID of the writing account).
+echo   Conversion re-keys the save and backs up the target first.
+echo.
+%PS% "%KITPS%\transfer.ps1" -Status
+echo.
+echo   [1]  Import: Steam online era  -^>  offline kit
+echo   [2]  Export: offline kit       -^>  Steam online era
+echo   [0]  Back to main menu
+echo.
+set "TSEL="
+set /p "TSEL=  Select: "
+if "!TSEL!"=="1" (
+  cls
+  %PS% "%KITPS%\transfer.ps1" -Steam2Gse
+  call :pause_en
+  goto transfer_menu
+)
+if "!TSEL!"=="2" (
+  cls
+  %PS% "%KITPS%\transfer.ps1" -Gse2Steam
+  call :pause_en
+  goto transfer_menu
+)
+exit /b 0
 
 :do_exit
 endlocal

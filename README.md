@@ -14,6 +14,7 @@
 
 - [它解决什么问题](#它解决什么问题)
 - [当前状态](#当前状态)
+- [获取游戏本体](#获取游戏本体)
 - [快速开始](#快速开始)
 - [菜单说明](#菜单说明)
 - [常见问题](#常见问题)
@@ -67,6 +68,150 @@ OBT 客户端有硬性在线依赖，关服后表现为三类错误：
 
 > `routes.json` 共 **60 条**（57 条精确路径 + 3 条通配），其中主域名
 > `api.obt.wilds.monsterhunter.com` 下 45 条，覆盖登录 → 大厅 → 任务 → 结算全流程。
+
+---
+
+## 获取游戏本体
+
+本项目**只提供本地服务桩，不包含游戏本体**。OBT 结束后 Steam 商店页已下架，无法正常"安装"，
+但服务器上的 depot 数据仍在，可以用 Steam 控制台的 `download_depot` 直接拉取。
+
+> 前提：你的账号**参加过这次 OBT**（领过或下载过即可）。没有授权记录的账号拉不下来，
+> 这是 Steam 的授权校验，与工具无关。
+
+### 一条命令
+
+Win+R 打开 `steam://open/console` 进入 Steam 控制台，粘贴：
+
+```
+download_depot 3065170 3065171 7366247417213310032
+```
+
+| 参数 | 值 | 说明 |
+|---|---|---|
+| AppId | `3065170` | Monster Hunter Wilds: Ascendance Beta test |
+| DepotId | `3065171` | 唯一的内容 depot |
+| ManifestId | `7366247417213310032` | 测试期最后一版，即 OBT 客户端 |
+
+总大小 **55,768,070,797 字节（约 52 GB）**，其中两个主包占绝大部分：
+
+```
+re_chunk_000.pak              36.2 GB
+re_chunk_000.pak.sub_000.pak  18.7 GB
+```
+
+> 如果提示 manifest 已失效，去掉第三个参数（`download_depot 3065170 3065171`），
+> Steam 会自动取当前可用的那一版。
+
+### 文件会下到哪
+
+```
+<Steam 安装目录>\steamapps\content\app_3065170\depot_3065171\
+```
+
+这个目录**不是**常规的游戏安装位置（`steamapps\common\`），它是 `download_depot` 专用的
+暂存区，文件名和结构与正式安装完全一致，可以直接当游戏目录用。
+
+### ⚠️ 填路径时只能填到 `depot_3065171` 这一层
+
+这是最容易卡住的一步。工具靠「目录里有没有 `MonsterHunterWilds.exe`」来定位游戏，
+所以**只有最里层能识别**：
+
+| 你填的路径 | 结果 |
+|---|---|
+| `...\content\app_3065170\depot_3065171` | ✅ 正确 |
+| `...\content\app_3065170` | ❌ 找不到 |
+| `...\steamapps` | ❌ 找不到 |
+| `...\steamapps\common` | ❌ 找不到 |
+
+菜单 `[5]` → `[5]` 同步目录时，把 `depot_3065171` 文件夹**直接拖进窗口**最省事。
+也可以命令行指定：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "_kit\kit\steam.ps1" -InitOnly `
+  -GameDir "<Steam>\steamapps\content\app_3065170\depot_3065171"
+```
+
+### 下完先核对这两个文件
+
+```powershell
+$g = "<Steam>\steamapps\content\app_3065170\depot_3065171"
+Get-ChildItem $g -Filter "steam_api64*" | Select-Object Name, Length
+Get-ChildItem $g -Filter "*.pak*" | Select-Object Name, @{n='GB';e={[math]::Round($_.Length/1GB,2)}}
+```
+
+期望结果：
+
+| 文件 | 大小 | 说明 |
+|---|---|---|
+| `steam_api64.dll` | **298,384 字节** | 原版，**必须保持这个值** |
+| `MonsterHunterWilds.exe` | 约 359 MB | 存在即可 |
+| `re_chunk_000.pak` | 约 33.7 GB | 主资源包 |
+| `re_chunk_000.pak.sub_000.pak` | 约 17.5 GB | 资源包分卷 |
+
+> `steam_api64.dll` **本来就在 depot 里**，不需要另找，更不要换成 Goldberg 的 7.5 MB 版本 ——
+> MHWilds 上会崩 `0xC0000005`。详见 [Steam 模拟层](#steam-模拟层)。
+
+### depot 里没有、但会自然出现的文件
+
+下完发现下面这些"缺失"是正常的，不用补：
+
+| 文件 | 何时出现 |
+|---|---|
+| `steam_appid.txt` | 工具写入（AppId） |
+| `config.ini` / `shader.cache2` | 游戏首次运行生成 |
+| `steam_api64.dll.orig` | 只有装过 regular 模式才有备份，没有反而说明没被污染 |
+| `dinput8.dll` 等 REF 文件 | 用户自行安装的 mod |
+
+### 想让 Steam 认可这份安装（可选）
+
+`download_depot` 下载的包体 Steam 不认，库里看不到。如果你希望它显示为"已安装"、
+能点"验证游戏文件的完整性"，需要手动补一个 `appmanifest_3065170.acf`。
+
+> **一般不需要做这一步** —— 本工具用 loader 直接启动，绕开 Steam 的安装状态判断。
+> 只有你想用 Steam 的校验功能核对文件完整性时才需要。
+
+做法：关闭 Steam → 在 `steamapps\` 下新建 `appmanifest_3065170.acf` →
+启动 Steam → 右键游戏 → 属性 → 已安装文件 → 验证完整性。
+
+<details>
+<summary>点开看 appmanifest 模板</summary>
+
+```vdf
+"AppState"
+{
+	"appid"		"3065170"
+	"Universe"		"1"
+	"name"		"Monster Hunter Wilds: Ascendance Beta test"
+	"StateFlags"		"4"
+	"installdir"		"MonsterHunterWildsBetatest"
+	"SizeOnDisk"		"55768070797"
+	"buildid"		"27268933"
+	"LastOwner"		"填你自己的 SteamID64（17 位数字）"
+	"InstalledDepots"
+	{
+		"3065171"
+		{
+			"manifest"		"7366247417213310032"
+			"size"		"55768070797"
+		}
+	}
+	"UserConfig"
+	{
+		"language"		"schinese"
+	}
+}
+```
+
+</details>
+
+> 注意 `installdir` 必须与游戏文件夹名一致。如果你把包体放在 `steamapps\common\` 下，
+> 文件夹要命名为 `MonsterHunterWildsBetatest`；放在 `content\app_3065170\depot_3065171`
+> 则 Steam 不会扫描到，这个办法只对 `common` 下的安装有效。
+
+### 磁盘空间
+
+预留 **60 GB 以上**。如果用 `download_depot` 下到 `content` 再移动，过程中会短暂占用双份空间。
 
 ---
 
@@ -172,6 +317,7 @@ Get-NetTCPConnection -LocalPort 443 -State Listen | Select-Object LocalAddress,O
 | **6 时间与 OBT** | 体检 OBT 窗口、JWT 过期、响应时间字段；加 `-Fix` 一键修复 |
 | **7 卸载** | 停桩 → 移除 hosts（UAC）→ 卸 CA。**想恢复官方联网就用这个** |
 | **8 日志** | 打开日志目录 |
+| **9 存档转换** | 在 Steam 在线期存档与离线工具包存档之间转换 SteamID，自动识别两侧 ID 并备份 |
 
 **「时间与 OBT」具体做什么**：关服后客户端会因时间窗口过期拒绝进入，不同时区还有额外偏差。这个选项会——
 
@@ -411,6 +557,87 @@ Get-ChildItem $dst -Recurse -File | Measure-Object Length -Sum
 ```
 
 **务必先备份再清空**，存档被新进度覆盖后无法找回。
+
+### 从 Steam 在线期存档转换过来（菜单 `[9]`）
+
+OBT 在线期间游戏由**真正的 Steam** 托管存档，路径和现在不同，SteamID 也不同：
+
+| | 在线期（Steam） | 现在（离线工具包） |
+|---|---|---|
+| 路径 | `<Steam>\userdata\<SteamID32>\3065170\remote\win64_save\` | `%APPDATA%\GSE Saves\3065170\remote\win64_save\` |
+| 文件名 | `data00-1.bin` / `data001Slot.bin` | `SS4_data00-1.bin` / `SS4_data002Slot.bin` |
+| 加密密钥 | 绑定**你自己的** SteamID | 绑定工具包**固定的** SteamID |
+
+两侧都是同一个 RE Engine DSSS 容器，**结构完全相同，只有密钥不同**。所以转换就是
+「用源 ID 解密 → 用目标 ID 重新加密」，不改动存档内容、文件字节数不变。
+
+**菜单 `[9]` 会自动完成这些事**：
+
+1. 找到两侧的存档目录（Steam 侧会读注册表、`libraryfolders.vdf` 和所有账号目录）
+2. **自动识别两边的 SteamID** —— 不读配置文件，而是拿候选 ID 逐个**试解**，
+   `ChecksumError` 即排除，解密成功才算数。这样即使配置与实际不符也能正确反推
+3. 预览会动哪些文件，确认后才写入
+4. 写入前把目标侧现有存档备份到 `_backup\saves-convert-<时间戳>\`
+5. 转换后立即用新 ID 回解校验，明文必须完全一致
+
+**注意**：Steam 目录里可能同时存在**不同年代**的存档，而且文件名前缀**不是**可靠的分代标志：
+
+| 文件名 | 实际年代 | 结构 |
+|---|---|---|
+| `data00-1.bin` / `data001Slot.bin` | 2025-02 | 旧布局（槽位字段 3） |
+| `SS4_data00-1.bin` / `SS4_data002Slot.bin` | 2026-12 | 当前布局（槽位字段 211） |
+
+两种前缀可能同时存在。工具**按存档结构自动分组**：先解密每个候选文件、读出槽位字段数
+与元数据表元素数，然后只挑出与目标侧结构一致的那一组（连同它的元数据文件），
+其余文件跳过并明确列出。这样既不会把两代混在一起，也不会漏掉真正的当代存档。
+
+如果目标侧还有**旧代残留的槽位文件**，工具会在写入新存档后自动清理（清理前先备份），
+否则残留文件会让游戏报 `CSE-00200-0-0`。
+
+也可以直接命令行调用：
+
+```powershell
+# 只查看两侧位置与 SteamID
+powershell -ExecutionPolicy Bypass -File "_kit\kit\transfer.ps1" -Status
+
+# 预览 / 执行
+powershell -ExecutionPolicy Bypass -File "_kit\kit\transfer.ps1" -Steam2Gse -DryRun
+powershell -ExecutionPolicy Bypass -File "_kit\kit\transfer.ps1" -Steam2Gse
+```
+
+> **旧结构提醒**：只有当两侧存档属于**同一代游戏**时才能转换。工具会比对槽位字段数
+> 与元数据表元素数，不兼容就直接拒绝（退出码 5）并给出对照，不会写入任何文件。
+> 详见下一节。
+
+### ⚠ 为什么在线期存档转过来可能进不去（CSE-00200-0-0）
+
+**换密钥只改加密身份，不改存档结构。** OBT 客户端被多次更新，存档布局跟着长：
+
+| | 在线期（2025-02） | 当前版本 |
+|---|---|---|
+| `data00-1.bin` 明文 | 308,900 B（表元素数 **22**） | 688,916 B（元素数 **35**） |
+| 角色槽位字段数 | **3** | **211** |
+
+差异的起点在明文偏移 **+36**：那里的 u32 是「后面那张表的元素个数」，它决定整个明文长度。
+在线期是 22，当前是 35 —— 结构整体不同。
+
+把旧结构存档换密钥塞进当前版本，游戏会在加载时直接拒绝：
+
+```
+The saved data has failed to load due to an error.
+CSE-00200-0-0
+```
+
+**这个错误与密钥无关**：容器解密是完全成功的，只是内容布局对不上。
+
+**工具现在的行为**：转换前会比对两侧的槽位字段数与元数据元素数，
+**不兼容就直接拒绝**（退出码 5）并给出对照，不会写入任何文件。
+
+**正确的做法**：只有「同一代游戏」产生的存档之间才能转换。想迁移在线期进度，
+必须用当年那个版本的游戏重新导出，或者接受重新开始。
+
+> 如果已经被旧结构覆盖过，从 `_backup\saves-*` 里把原来的 4 个文件拷回
+> `%APPDATA%\GSE Saves\3065170\remote\win64_save\` 即可恢复。
 
 ### 从零重置（验证全新玩家路径）
 

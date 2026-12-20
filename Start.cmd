@@ -80,6 +80,7 @@ echo   [5]  Steam 伪装        校验后启动游戏（steamclient 模式）
 echo   [6]  时间与 OBT      忽略时区与期限
 echo   [7]  卸载            移除 hosts / CA
 echo   [8]  打开日志目录
+echo   [9]  存档转换        把 Steam 在线期存档导入离线工具包（自动识别 SteamID）
 echo.
 echo   开游戏请走: [2] 起桩 -^> [5] 校验后启动
 echo   [0]  退出
@@ -95,6 +96,7 @@ if "!SEL!"=="5" goto do_steam
 if "!SEL!"=="6" goto do_time
 if "!SEL!"=="7" goto do_uninstall
 if "!SEL!"=="8" goto do_logs
+if "!SEL!"=="9" goto do_transfer
 if "!SEL!"=="0" goto do_exit
 goto menu
 
@@ -181,6 +183,43 @@ if exist "%CORE%\logs" (
   timeout /t 2 >nul
 )
 goto menu
+
+:do_transfer
+cls
+call :transfer_menu
+goto menu
+
+:transfer_menu
+echo ============================================================
+echo   存档转换  (Steam 在线期  ^<^->  GSE 离线工具包^)
+echo ============================================================
+echo.
+echo   两侧存档结构相同，只有加密密钥绑定的 SteamID 不同。
+echo   转换只换密钥、不改内容，转换前会自动备份。
+echo.
+%PS% "%KITPS%\transfer.ps1" -Status
+echo.
+echo   [1]  导入：Steam 在线期存档  -^>  GSE 离线工具包
+echo   [2]  导出：GSE 离线工具包    -^>  Steam 在线期存档
+echo   [0]  返回主菜单
+echo.
+set "TSEL="
+set /p "TSEL=  请选择: "
+if "!TSEL!"=="1" (
+  cls
+  %PS% "%KITPS%\transfer.ps1" -Steam2Gse
+  echo.
+  pause
+  goto transfer_menu
+)
+if "!TSEL!"=="2" (
+  cls
+  %PS% "%KITPS%\transfer.ps1" -Gse2Steam
+  echo.
+  pause
+  goto transfer_menu
+)
+exit /b 0
 
 :do_exit
 endlocal
