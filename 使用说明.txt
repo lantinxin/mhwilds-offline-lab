@@ -112,26 +112,36 @@
 
   ---- steamclient 模式怎么配 ----
 
-  1. 下载 gse_fork 的 experimental steamclient 构建
-       https://github.com/alex47exe/gse_fork/releases
+  1. 打开 gse_fork 的 releases 页，下载附件 emu-win-release.7z
+        https://github.com/alex47exe/gse_fork/releases
 
-  2. 解压后把这些文件放进 _b\steam_emu\steamclient_mode\ ：
+  2. 解压，得到 release 目录，然后把 release\steamclient_experimental
+     里面的所有内容复制到 _b\steam_emu\steamclient_mode\
+
+     整目录复制即可，不用逐个挑文件，不容易漏。复制完应该有：
 
        steamclient.dll
        steamclient64.dll
        steamclient_loader_x32.exe
        steamclient_loader_x64.exe
-       GameOverlayRenderer.dll        （建议一并放入）
-       GameOverlayRenderer64.dll      （建议一并放入）
+       GameOverlayRenderer.dll
+       GameOverlayRenderer64.dll
        extra_dlls\steamclient_extra_x32.dll
        extra_dlls\steamclient_extra_x64.dll
+       ColdClientLoader.ini           （压缩包自带的原版模板）
+       README.experimental_steamclient.md
 
      本工具不分发这些文件（版权原因），需自行准备。
-     该目录下的 PUT_FILES_HERE.md 有现成的复制命令，改一下路径直接粘。
+     该目录下的 PUT_FILES_HERE.md 有一行复制命令，改一下路径直接粘。
+
+     注意：拷进来的 ColdClientLoader.ini 是原版模板，里面的 Exe 指向
+     steamapps\common\game_folder\game.exe、AppId 是空的。所以下一步
+     必须重新同步游戏目录（见下面第 3 条），否则启动会找不到游戏。
 
   3. ColdClientLoader.ini 不用手写，也不用自己放：
      菜单 [5] -> [5] 同步游戏目录，会按你当前找到的游戏路径自动生成，
      Exe / ExeRunDir 自动填好，AppId 固定写 3065170，不用改。
+     （刚复制完模拟层文件后尤其要跑这一步，它会覆盖掉模板里的占位路径）
 
   4. 菜单选 [5] Steam 伪装 -> [1] 校验 -> [2] 用 steamclient 模式启动游戏
 
