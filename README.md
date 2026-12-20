@@ -145,7 +145,7 @@ Xbox 手柄即插即用；PS5 / Switch 手柄要走 ViGEm 转成 XInput。
 
 - [**OranImp/mhwilds-offline-lab**](https://github.com/OranImp/mhwilds-offline-lab) — **本项目的上游**。
   最初的桩框架、路由录制思路与协议分析起点均来自这里
-- [REFramework](https://github.com/praydog/REFramework) — 运行时脚本与内存访问
+- [REFramework](https://github.com/praydog/REFramework-nightly/releases/latest) — 运行时脚本与内存访问
 - [Goldberg Steam Emulator](https://github.com/alex47exe/gse_fork) — Steam API 模拟（用其 steamclient 注入模式）
 - [kvasszn/ree-save-editor](https://github.com/kvasszn/ree-save-editor) — RE Engine DSSS / Mandarin 存档格式参考
 - [OranImp/Wilds-Beta-Transfer](https://github.com/OranImp/Wilds-Beta-Transfer) — 本体存档转换工具（**GNU GPL-3.0**）。
