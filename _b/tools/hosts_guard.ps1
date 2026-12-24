@@ -38,7 +38,9 @@ if (-not $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 }
 
 function Restore-Block {
-    $lines = Get-Content $hosts -ErrorAction SilentlyContinue
+    # 显式 UTF-8 读取：5.1 的 Get-Content 默认按 ANSI(GBK) 解码无 BOM 的 hosts，
+    # 中文行会变乱码再被写回，每轮体积翻倍（详见 hosts_common.ps1 顶部说明）。
+    $lines = @(Read-MhwHostsLines $hosts)
     $out = @()
     $skip = $false
     foreach ($l in $lines) {
@@ -46,11 +48,14 @@ function Restore-Block {
         if ($l -eq $markerEnd) { $skip = $false; continue }
         if (-not $skip) { $out += $l }
     }
-    $block = @($marker, "# 由 hosts_guard.ps1 维护")
+    # 清掉历史遗留的连续空行（旧块前的分隔空行会越攒越多，实测到 29 个）
+    $out = Compress-MhwBlankLines $out
+    # 说明行必须是纯 ASCII：中文行会被 UsbEAm / 加速器反复转码叠写
+    $block = @($marker, "# Maintained by hosts_guard.ps1")
     foreach ($d in $domains) { $block += ($stubIP + "`t" + $d) }
     $block += $markerEnd
     $final = @($out) + @("") + $block
-    [System.IO.File]::WriteAllLines($hosts, $final, (New-Object System.Text.UTF8Encoding($false)))
+    Write-MhwHostsLines $hosts $final
     ipconfig /flushdns | Out-Null
 }
 

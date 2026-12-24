@@ -9,206 +9,15 @@ $P = Get-KitPaths
 #   regular 模式（备选）：直接用 Goldberg 的 steam_api64.dll 替换游戏 DLL，
 #   在 MHWilds 上会崩 0xC0000005，仅作其它游戏的通用做法保留。
 
-$scDir    = Join-Path $P.Steam "steamclient_mode"
-$scLoader = Join-Path $scDir "steamclient_loader_x64.exe"
-$scDll64  = Join-Path $scDir "steamclient64.dll"
-$scIni    = Join-Path $scDir "ColdClientLoader.ini"
-$scTpl    = Join-Path $scDir "ColdClientLoader.ini.template"
-
-# 生成 ColdClientLoader.ini（用模板 + 当前游戏路径）
-# 返回 $true 表示 ini 已就绪
-function Initialize-ColdClientIni([string]$gameDir) {
-    if (-not (Test-Path $scTpl)) {
-        # 没有模板时退化为内置内容，保证新机器也能生成
-        $tplText = @"
-[SteamClient]
-Exe=__GAME_EXE__
-ExeRunDir=__GAME_DIR__
-ExeCommandLine=
-AppId=3065170
-SteamClientDll=steamclient.dll
-SteamClient64Dll=steamclient64.dll
-
-[Injection]
-ForceInjectSteamClient=0
-ForceInjectGameOverlayRenderer=0
-DllsToInjectFolder=
-IgnoreInjectionError=1
-IgnoreLoaderArchDifference=0
-
-[Persistence]
-Mode=0
-
-[Debug]
-ResumeByDebugger=0
-"@
-    } else {
-        $tplText = Get-Content $scTpl -Raw
-    }
-
-    $exe  = Join-Path $gameDir "MonsterHunterWilds.exe"
-    $text = $tplText -replace '__GAME_EXE__', $exe -replace '__GAME_DIR__', $gameDir
-    # loader 对 ANSI/ASCII 最稳，路径里中文用默认编码也能被读
-    Set-Content -Path $scIni -Value $text -Encoding Default
-    return (Test-Path $scIni)
-}
-
-# 部署 steam_settings（含 SteamInput 手柄映射）
-#
-# 为什么必须放在 steamclient64.dll 旁边而不是游戏目录：
-#   gse_fork 的 Local_Storage::get_game_settings_path() = get_program_path() + "steam_settings\"
-#   get_full_program_path() 只认 GseAppPath 环境变量，而 ColdClientLoader 不设置它，
-#   于是回退到 get_full_lib_path()（steamclient64.dll 自身路径）的父目录。
-#   放在游戏目录完全无效 —— 这是手柄失灵的根因。
-#
-# 手柄为什么需要它：
-#   Steam_Controller 构造时 disabled = !enabled && action_handles.empty()
-#   action_handles 来自 steam_settings\controller\*.txt
-#   两者都缺 -> disabled=true -> GetConnectedControllers() 返回 0 -> 手柄完全无响应
-function Initialize-SteamSettings([string]$gameDir) {
-    $dst = Join-Path $scDir "steam_settings"
-    $dstCtrl = Join-Path $dst "controller"
-    $srcTpl = Join-Path $scDir "steam_settings.template"
-
-    if (-not (Test-Path $dstCtrl)) {
-        New-Item -ItemType Directory -Force -Path $dstCtrl | Out-Null
-    }
-
-    # 1) 动作集映射：优先用模板，缺失时用内置内容兜底
-    $dstCtrlFile = Join-Path $dstCtrl "controls.txt"
-    if (Test-Path $dstCtrlFile) {
-        Write-Info "  controller\controls.txt 已存在，保留不覆盖"
-    } else {
-        $srcCtrlFile = Join-Path $srcTpl "controller\controls.txt"
-        if (Test-Path $srcCtrlFile) {
-            Copy-Item $srcCtrlFile $dstCtrlFile -Force
-        } else {
-            $builtin = @"
-AxisL=LJOY=joystick_move
-AxisR=RJOY=joystick_camera
-AnalogL=LTRIGGER=trigger
-AnalogR=RTRIGGER=trigger
-RDown=A
-RRight=B
-RLeft=X
-RUp=Y
-LUp=DUP
-LDown=DDOWN
-LRight=DRIGHT
-LLeft=DLEFT
-LStickPush=LSTICK
-RStickPush=RSTICK
-LTrigTop=LBUMPER
-RTrigTop=RBUMPER
-CLeft=BACK
-CRight=START
-"@
-            Set-Content -Path $dstCtrlFile -Value $builtin -Encoding UTF8
-        }
-        Write-Ok "  已写入 controller\controls.txt"
-    }
-
-    # 2) configs.app.ini：必须含 steam_input=1
-    $dstIni = Join-Path $dst "configs.app.ini"
-    if (-not (Test-Path $dstIni)) {
-        $srcIni = Join-Path $srcTpl "configs.app.ini"
-        if (Test-Path $srcIni) {
-            Copy-Item $srcIni $dstIni -Force
-        } else {
-            Set-Content -Path $dstIni -Encoding UTF8 -Value @"
-[app::controller]
-steam_input=1
-type=
-
-[app::general]
-is_beta_branch=0
-branch_name=public
-"@
-        }
-        Write-Ok "  已写入 configs.app.ini (steam_input=1)"
-    } elseif (-not (Select-String -Path $dstIni -Pattern '^\s*steam_input\s*=\s*1' -Quiet)) {
-        Write-Warn2 "  configs.app.ini 存在但未启用 steam_input=1，手柄会失灵"
-        Write-Info  ("  请手动在该文件 [app::controller] 段加入: steam_input=1")
-    } else {
-        Write-Info "  configs.app.ini 已启用 steam_input，保留不覆盖"
-    }
-
-    # 3) steam_appid.txt（loader 从这里读 AppId）
-    $appidFile = Join-Path $dst "steam_appid.txt"
-    if (-not (Test-Path $appidFile)) {
-        Set-Content -Path $appidFile -Value "3065170" -NoNewline -Encoding ASCII
-        Write-Ok "  已写入 steam_appid.txt"
-    }
-
-    return ((Test-Path $dstCtrlFile) -and (Test-Path $dstIni))
-}
-
-# 启动 steamclient_loader_x64.exe，处理 SmartScreen / MOTW 拦截
-#
-# 背景：从 GitHub 下载的 ZIP 解压后，其中的 .exe 会带 Zone.Identifier 备用数据流
-# （Mark of the Web，ZoneId=3 表示来自 Internet）。这种文件被启动时 Windows 会走
-# SmartScreen 校验，未签名程序会被拦下，Start-Process 直接抛出：
-#   "This command cannot be run due to the error: The operation was canceled by the user."
-# 对应 Win32 错误码 ERROR_CANCELLED (1223)。实测可 100% 复现。
-#
-# loader 的清单是 asInvoker（不需要提权），所以这不是 UAC 问题，Unblock 即可。
-# 处理顺序：
-#   1) 先解除 MOTW（Unblock-File），这是根治
-#   2) 仍失败则回退到 cmd /c 启动（cmd 不经过 SmartScreen 的 shell 执行路径）
-#   3) 再失败则给出可操作的手动指引
-function Start-ScLoader {
-    if (-not (Test-Path $scLoader)) {
-        Write-Err2 ("找不到 loader: " + $scLoader)
-        return $false
-    }
-
-    # 1) 解除 Mark of the Web。Unblock-File 对无 MOTW 的文件是无害的。
-    $unblocked = $false
-    try {
-        $hasMotw = $null -ne (Get-Item $scLoader -Stream Zone.Identifier -ErrorAction SilentlyContinue)
-        if ($hasMotw) {
-            Unblock-File -Path $scLoader -ErrorAction Stop
-            Write-Ok "已解除 loader 的网络来源标记（SmartScreen 拦截原因）"
-            $unblocked = $true
-        }
-    } catch {
-        Write-Warn2 "解除网络来源标记失败，将尝试回退启动方式。"
-    }
-
-    # 2) 正常启动
-    try {
-        Start-Process $scLoader -WorkingDirectory $scDir -ErrorAction Stop
-        return $true
-    } catch {
-        $msg = $_.Exception.Message
-        Write-Warn2 ("直接启动失败：" + $msg)
-
-        # 3) 回退：经 cmd 启动。cmd 的 CreateProcess 路径不触发 SmartScreen 拦截。
-        try {
-            Start-Process -FilePath "cmd.exe" `
-                          -ArgumentList ("/c `"" + $scLoader + "`"") `
-                          -WorkingDirectory $scDir -ErrorAction Stop
-            Write-Ok "已通过 cmd 回退方式启动"
-            return $true
-        } catch {
-            Write-Err2 ("回退启动也失败：" + $_.Exception.Message)
-        }
-    }
-
-    # 4) 都失败时给出可操作指引，而不是只抛一个英文错误
-    Write-Info ""
-    Write-Warn2 "可能是 Windows SmartScreen 拦截了未签名的 loader。请手动处理其一："
-    Write-Info  ("  1) 解除标记后重试：")
-    Write-Info  ("     Unblock-File '" + $scLoader + "'")
-    Write-Info  ("  2) 资源管理器里右键 loader -> 属性 -> 勾选「解除锁定」-> 确定")
-    Write-Info  ("  3) 直接双击运行：")
-    Write-Info  ("     " + $scLoader)
-    Write-Info  ("     （工作目录必须是 " + $scDir + "）")
-    if ($unblocked) {
-        Write-Info "  已解除过标记仍失败，可能是杀毒软件拦截，请查看其隔离记录。"
-    }
-    return $false
-}
+# 共享实现见 common.ps1：Get-SteamClientMode / Initialize-ColdClientIni /
+# Initialize-SteamSettings / Start-ScLoader / Get-ScState -GameDir $game。
+# 这里只取路径并做局部别名，避免与一键启动入口（launch.ps1）各写一份。
+$sc = Get-SteamClientMode
+$scDir    = $sc.Dir
+$scLoader = $sc.Loader
+$scDll64  = $sc.Dll64
+$scIni    = $sc.Ini
+$scTpl    = $sc.Template
 
 if ($InitOnly) {
     Write-Head "生成 steamclient 配置"
@@ -234,26 +43,7 @@ $manifest = Join-Path $P.Steam "install_manifest.json"
 $gameDll  = Join-Path $game "steam_api64.dll"
 $origBak  = Join-Path $game "steam_api64.dll.orig"
 
-# steamclient 模式就绪判断：loader + dll 必须有，ini 可以现生成
-#
-# ⚠ 必须每次现算，不能只在脚本加载时算一次。
-# 真实反馈：用户「复制文件到目录 → 回菜单选 [1] 检查」仍报缺文件，
-# 必须退出脚本重进才正常。原因就是这里把结果缓存进了变量：
-# 脚本一进来就求值一次，之后菜单循环里 [1]/[2] 一直用这个旧值，
-# 用户中途补的文件在本次会话里永远看不到。
-# 所以下面三处一律走 Get-ScState 实时重算。
-function Get-ScState {
-    $hasBinaries = (Test-Path $scLoader) -and (Test-Path $scDll64)
-    if ($hasBinaries -and -not (Test-Path $scIni)) {
-        [void](Initialize-ColdClientIni $game)
-    }
-    return @{
-        HasBinaries = $hasBinaries
-        Ready       = $hasBinaries -and (Test-Path $scIni)
-    }
-}
-
-$scState      = Get-ScState
+$scState      = Get-ScState -GameDir $game
 $scHasBinaries = $scState.HasBinaries
 $scReady       = $scState.Ready
 
@@ -328,7 +118,7 @@ while ($stayInMenu) {
         "1" {
             Write-Head "steamclient 模式检查"
             # 现算，不看脚本加载时的旧值：用户可能刚把文件复制进来
-            $scState = Get-ScState
+            $scState = Get-ScState -GameDir $game
             if (-not $scState.HasBinaries) {
                 Write-Err2 "缺文件，见上方清单与复制命令。"
                 Write-Info  ("  复查时间: " + (Get-Date -Format "HH:mm:ss") + "（每次检查都会重新扫描目录）")
@@ -376,7 +166,7 @@ while ($stayInMenu) {
         }
         "2" {
             # 同样现算：不能因为脚本加载时缺文件就一直拒绝启动
-            $scState = Get-ScState
+            $scState = Get-ScState -GameDir $game
             if (-not $scState.Ready) { Write-Err2 "steamclient 模式缺文件，先选 [1] 查看清单。"; continue }
             if (Test-GameRunning) { Write-Err2 "游戏已在运行。"; continue }
             if (-not (Test-StubRunning)) {

@@ -83,6 +83,7 @@ echo   [8]  打开日志目录
 echo   [9]  存档转换        把 Steam 在线期存档导入离线工具包（自动识别 SteamID）
 echo.
 echo   开游戏请走: [2] 起桩 -^> [5] 校验后启动
+echo   装好后可直接双击 启动游戏.cmd 一键启动（免走菜单）
 echo   [0]  退出
 echo.
 set "SEL="

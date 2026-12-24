@@ -547,6 +547,288 @@ function Test-NativeOk {
     return ($r.ExitCode -eq 0)
 }
 
+# ---- Steam 模拟层（steamclient 模式）----
+#
+# 生成 ColdClientLoader.ini、部署 steam_settings（手柄映射）、启动 loader
+# 这三件事既被菜单 [5]（steam.ps1）使用，也被「启动游戏.cmd」一键入口
+# （launch.ps1）使用。只在这里实现一份，避免两个入口的行为走偏。
+
+# steamclient 模式相关路径（目录里放 gse_fork 的二进制）
+function Get-SteamClientMode {
+    $dir = Join-Path (Get-KitPaths).Steam "steamclient_mode"
+    return [PSCustomObject]@{
+        Dir      = $dir
+        Loader   = Join-Path $dir "steamclient_loader_x64.exe"
+        Dll64    = Join-Path $dir "steamclient64.dll"
+        Ini      = Join-Path $dir "ColdClientLoader.ini"
+        Template = Join-Path $dir "ColdClientLoader.ini.template"
+        Settings = Join-Path $dir "steam_settings"
+    }
+}
+
+# 生成 ColdClientLoader.ini（用模板 + 当前游戏路径）
+# 返回 $true 表示 ini 已就绪
+function Initialize-ColdClientIni([string]$GameDir) {
+    $sc = Get-SteamClientMode
+    if (-not (Test-Path $sc.Template)) {
+        # 没有模板时退化为内置内容，保证新机器也能生成
+        $tplText = @"
+[SteamClient]
+Exe=__GAME_EXE__
+ExeRunDir=__GAME_DIR__
+ExeCommandLine=
+AppId=3065170
+SteamClientDll=steamclient.dll
+SteamClient64Dll=steamclient64.dll
+
+[Injection]
+ForceInjectSteamClient=0
+ForceInjectGameOverlayRenderer=0
+DllsToInjectFolder=
+IgnoreInjectionError=1
+IgnoreLoaderArchDifference=0
+
+[Persistence]
+Mode=0
+
+[Debug]
+ResumeByDebugger=0
+"@
+    } else {
+        $tplText = Get-Content $sc.Template -Raw
+    }
+
+    $exe  = Join-Path $GameDir "MonsterHunterWilds.exe"
+    $text = $tplText -replace '__GAME_EXE__', $exe -replace '__GAME_DIR__', $GameDir
+    # loader 对 ANSI/ASCII 最稳，路径里中文用默认编码也能被读
+    Set-Content -Path $sc.Ini -Value $text -Encoding Default
+    return (Test-Path $sc.Ini)
+}
+
+# 部署 steam_settings（含 SteamInput 手柄映射）
+#
+# 为什么必须放在 steamclient64.dll 旁边而不是游戏目录：
+#   gse_fork 的 Local_Storage::get_game_settings_path() = get_program_path() + "steam_settings\"
+#   get_full_program_path() 只认 GseAppPath 环境变量，而 ColdClientLoader 不设置它，
+#   于是回退到 get_full_lib_path()（steamclient64.dll 自身路径）的父目录。
+#   放在游戏目录完全无效 —— 这是手柄失灵的根因。
+#
+# 手柄为什么需要它：
+#   Steam_Controller 构造时 disabled = !enabled && action_handles.empty()
+#   action_handles 来自 steam_settings\controller\*.txt
+#   两者都缺 -> disabled=true -> GetConnectedControllers() 返回 0 -> 手柄完全无响应
+function Initialize-SteamSettings([string]$GameDir) {
+    $sc = Get-SteamClientMode
+    $dst     = $sc.Settings
+    $dstCtrl = Join-Path $dst "controller"
+    $srcTpl  = Join-Path $sc.Dir "steam_settings.template"
+
+    if (-not (Test-Path $dstCtrl)) {
+        New-Item -ItemType Directory -Force -Path $dstCtrl | Out-Null
+    }
+
+    # 1) 动作集映射：优先用模板，缺失时用内置内容兜底
+    $dstCtrlFile = Join-Path $dstCtrl "controls.txt"
+    if (Test-Path $dstCtrlFile) {
+        Write-Info "  controller\controls.txt 已存在，保留不覆盖"
+    } else {
+        $srcCtrlFile = Join-Path $srcTpl "controller\controls.txt"
+        if (Test-Path $srcCtrlFile) {
+            Copy-Item $srcCtrlFile $dstCtrlFile -Force
+        } else {
+            $builtin = @"
+AxisL=LJOY=joystick_move
+AxisR=RJOY=joystick_camera
+AnalogL=LTRIGGER=trigger
+AnalogR=RTRIGGER=trigger
+RDown=A
+RRight=B
+RLeft=X
+RUp=Y
+LUp=DUP
+LDown=DDOWN
+LRight=DRIGHT
+LLeft=DLEFT
+LStickPush=LSTICK
+RStickPush=RSTICK
+LTrigTop=LBUMPER
+RTrigTop=RBUMPER
+CLeft=BACK
+CRight=START
+"@
+            Set-Content -Path $dstCtrlFile -Value $builtin -Encoding UTF8
+        }
+        Write-Ok "  已写入 controller\controls.txt"
+    }
+
+    # 2) configs.app.ini：必须含 steam_input=1
+    $dstIni = Join-Path $dst "configs.app.ini"
+    if (-not (Test-Path $dstIni)) {
+        $srcIni = Join-Path $srcTpl "configs.app.ini"
+        if (Test-Path $srcIni) {
+            Copy-Item $srcIni $dstIni -Force
+        } else {
+            Set-Content -Path $dstIni -Encoding UTF8 -Value @"
+[app::controller]
+steam_input=1
+type=
+
+[app::general]
+is_beta_branch=0
+branch_name=public
+"@
+        }
+        Write-Ok "  已写入 configs.app.ini (steam_input=1)"
+    } elseif (-not (Select-String -Path $dstIni -Pattern '^\s*steam_input\s*=\s*1' -Quiet)) {
+        Write-Warn2 "  configs.app.ini 存在但未启用 steam_input=1，手柄会失灵"
+        Write-Info  ("  请手动在该文件 [app::controller] 段加入: steam_input=1")
+    } else {
+        Write-Info "  configs.app.ini 已启用 steam_input，保留不覆盖"
+    }
+
+    # 3) steam_appid.txt（loader 从这里读 AppId）
+    $appidFile = Join-Path $dst "steam_appid.txt"
+    if (-not (Test-Path $appidFile)) {
+        Set-Content -Path $appidFile -Value "3065170" -NoNewline -Encoding ASCII
+        Write-Ok "  已写入 steam_appid.txt"
+    }
+
+    return ((Test-Path $dstCtrlFile) -and (Test-Path $dstIni))
+}
+
+# 启动 steamclient_loader_x64.exe，处理 SmartScreen / MOTW 拦截
+#
+# 背景：从 GitHub 下载的 ZIP 解压后，其中的 .exe 会带 Zone.Identifier 备用数据流
+# （Mark of the Web，ZoneId=3 表示来自 Internet）。这种文件被启动时 Windows 会走
+# SmartScreen 校验，未签名程序会被拦下，Start-Process 直接抛出：
+#   "This command cannot be run due to the error: The operation was canceled by the user."
+# 对应 Win32 错误码 ERROR_CANCELLED (1223)。实测可 100% 复现。
+#
+# loader 的清单是 asInvoker（不需要提权），所以这不是 UAC 问题，Unblock 即可。
+# 处理顺序：
+#   1) 先解除 MOTW（Unblock-File），这是根治
+#   2) 仍失败则回退到 cmd /c 启动（cmd 不经过 SmartScreen 的 shell 执行路径）
+#   3) 再失败则给出可操作的手动指引
+function Start-ScLoader {
+    $sc = Get-SteamClientMode
+    if (-not (Test-Path $sc.Loader)) {
+        Write-Err2 ("找不到 loader: " + $sc.Loader)
+        return $false
+    }
+
+    # 1) 解除 Mark of the Web。Unblock-File 对无 MOTW 的文件是无害的。
+    $unblocked = $false
+    try {
+        $hasMotw = $null -ne (Get-Item $sc.Loader -Stream Zone.Identifier -ErrorAction SilentlyContinue)
+        if ($hasMotw) {
+            Unblock-File -Path $sc.Loader -ErrorAction Stop
+            Write-Ok "已解除 loader 的网络来源标记（SmartScreen 拦截原因）"
+            $unblocked = $true
+        }
+    } catch {
+        Write-Warn2 "解除网络来源标记失败，将尝试回退启动方式。"
+    }
+
+    # 2) 正常启动
+    try {
+        Start-Process $sc.Loader -WorkingDirectory $sc.Dir -ErrorAction Stop
+        return $true
+    } catch {
+        $msg = $_.Exception.Message
+        Write-Warn2 ("直接启动失败：" + $msg)
+
+        # 3) 回退：经 cmd 启动。cmd 的 CreateProcess 路径不触发 SmartScreen 拦截。
+        try {
+            Start-Process -FilePath "cmd.exe" `
+                          -ArgumentList ("/c `"" + $sc.Loader + "`"") `
+                          -WorkingDirectory $sc.Dir -ErrorAction Stop
+            Write-Ok "已通过 cmd 回退方式启动"
+            return $true
+        } catch {
+            Write-Err2 ("回退启动也失败：" + $_.Exception.Message)
+        }
+    }
+
+    # 4) 都失败时给出可操作指引，而不是只抛一个英文错误
+    Write-Info ""
+    Write-Warn2 "可能是 Windows SmartScreen 拦截了未签名的 loader。请手动处理其一："
+    Write-Info  ("  1) 解除标记后重试：")
+    Write-Info  ("     Unblock-File '" + $sc.Loader + "'")
+    Write-Info  ("  2) 资源管理器里右键 loader -> 属性 -> 勾选「解除锁定」-> 确定")
+    Write-Info  ("  3) 直接双击运行：")
+    Write-Info  ("     " + $sc.Loader)
+    Write-Info  ("     （工作目录必须是 " + $sc.Dir + "）")
+    if ($unblocked) {
+        Write-Info "  已解除过标记仍失败，可能是杀毒软件拦截，请查看其隔离记录。"
+    }
+    return $false
+}
+
+# steamclient 模式就绪判断：loader + dll 必须有，ini 可以现生成
+#
+# ⚠ 必须每次现算，不能只在脚本加载时算一次。
+# 真实反馈：用户「复制文件到目录 → 回菜单选 [1] 检查」仍报缺文件，
+# 必须退出脚本重进才正常。原因就是缓存进了变量：
+# 脚本一进来就求值一次，之后菜单循环里 [1]/[2] 一直用这个旧值，
+# 用户中途补的文件在本次会话里永远看不到。
+function Get-ScState([string]$GameDir) {
+    $sc = Get-SteamClientMode
+    $hasBinaries = (Test-Path $sc.Loader) -and (Test-Path $sc.Dll64)
+    if ($hasBinaries -and -not (Test-Path $sc.Ini) -and $GameDir) {
+        [void](Initialize-ColdClientIni $GameDir)
+    }
+    return @{
+        HasBinaries = $hasBinaries
+        Ready       = $hasBinaries -and (Test-Path $sc.Ini)
+    }
+}
+
+# 起桩：停掉旧桩 -> 启动 -> 等 3 秒 -> 验证
+# 返回 @{ Ok = <bool>; Pid = <int|null>; Error = <string> }
+#
+# 与 start.ps1 里那段等价，但 start.ps1 还额外做证书自检与 selftest，
+# 一键启动不需要那些输出，所以只共用这里的核心动作。
+function Start-StubServer {
+    param([string[]]$ExtraArguments = @())
+
+    $P = Get-KitPaths
+    $old = Get-StubPid
+    if ($old) {
+        Stop-Process -Id $old -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+    }
+
+    $stubPy = Join-Path $P.Stub "stub_server.py"
+    if (-not (Test-Path $stubPy)) {
+        return @{ Ok = $false; Pid = $null; Error = ("缺少 " + $stubPy) }
+    }
+
+    $pyExe = Get-PythonExe
+    if (-not $pyExe) {
+        return @{ Ok = $false; Pid = $null; Error = "找不到可用的 Python 解释器" }
+    }
+
+    New-Item -ItemType Directory -Force -Path $P.Logs | Out-Null
+    $out = Join-Path $P.Logs "server.out"
+    $err = Join-Path $P.Logs "server.err"
+
+    $a = @(('"' + $stubPy + '"'), "--host", $script:STUB_HOST, "--port", $script:STUB_PORT) + $ExtraArguments
+    try {
+        $proc = Start-Process -FilePath $pyExe -ArgumentList $a -WindowStyle Hidden `
+                -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -ErrorAction Stop
+    } catch {
+        return @{ Ok = $false; Pid = $null; Error = $_.Exception.Message }
+    }
+
+    Start-Sleep -Seconds 3
+    if (Test-StubRunning) { return @{ Ok = $true; Pid = $proc.Id; Error = "" } }
+
+    $msg = "桩启动后没有在预期地址监听"
+    $owner = Get-StubPortOwner
+    if ($owner) { $msg = (Get-StubAddress) + " 被 " + $owner + " 占用" }
+    return @{ Ok = $false; Pid = $null; Error = $msg }
+}
+
 function Write-Head([string]$text) {
     Write-Host ""
     Write-Host ("=== " + $text + " ===") -ForegroundColor Cyan

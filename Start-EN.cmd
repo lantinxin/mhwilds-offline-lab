@@ -79,6 +79,7 @@ echo   [8]  Open log folder
 echo   [9]  Convert saves  Steam online-era saves -^> offline kit (auto SteamID)
 echo.
 echo   To play:  [2] start stub  -^>  [5] check  -^>  launch
+echo   After setup: double-click Launch Game.cmd (one-click launcher)
 echo   [0]  Exit
 echo.
 echo   Note: the PowerShell sub-scripts still print in Chinese.

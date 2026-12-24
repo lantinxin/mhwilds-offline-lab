@@ -29,6 +29,19 @@
 
   以后每次玩只要：[2] 起桩 -> [5] 进子菜单 -> [2] 启动游戏。
 
+  ---- 更省事：装好之后双击「启动游戏.cmd」----
+
+  上面五步做完一次之后，可以直接双击本目录下的 启动游戏.cmd
+  （英文界面用 Launch Game.cmd），它会自动做三件事：
+
+    1) 检查安装状态（根证书 / hosts / Python / 模拟层文件）
+    2) 桩没在运行就起桩（已在运行则跳过）
+    3) 用 steamclient 模式启动游戏
+
+  它只对「已经装好」的机器有效。如果从没做过 [1] 一键安装，
+  它只会提示「还没有完成安装」并告诉你去装哪一步，
+  不会启动游戏，也不会改动任何系统设置。
+
   ---- 为什么不能直接双击 MonsterHunterWilds.exe ----
 
   游戏用的是原版 steam_api64.dll，直接跑会走真实 Steam 认证，
@@ -80,6 +93,25 @@
 
      Get-NetTCPConnection -LocalPort 443 -State Listen |
        Select-Object LocalAddress,OwningProcess
+
+
+【hosts 文件变得很大怎么办】
+
+  如果 C:\Windows\System32\drivers\etc\hosts 涨到几十 MB 甚至几百 MB，
+  打开能看到一两行超长的乱码，那是旧版本的中文注释被加速器（UsbEAm、302 等）
+  反复转码叠写造成的。
+
+  v1.0.16 起已修复：写入 hosts 的内容改成纯 ASCII，读写固定用 UTF-8，
+  旧的中文标记行会在下次 [1] 一键安装时自动迁移，连续空行也会被压缩。
+
+  清理办法：
+
+    1) 升级后回菜单跑一次 [1] 一键安装（会自动迁移并压缩）
+    2) 或者手工用记事本打开 hosts，删掉那几行超长乱码
+
+  动手前先备份：
+
+    Copy-Item "$env:SystemRoot\System32\drivers\etc\hosts" "$env:USERPROFILE\hosts.bak"
 
 
 【找不到游戏目录怎么办】
